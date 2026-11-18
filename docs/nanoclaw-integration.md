@@ -53,9 +53,20 @@ tools, bounded work, results validated before they flow on. It has consequences 
   ability to address agents. The management page should make a minimal grant the easy default.
 - **Writer ids follow the agent group**, not the session or thread. Transient sessions of one group share its writer id.
   The writer id is host-owned config (registry env), never announced by the agent.
-- **Only conversational agents write transcripts** (opt-in per group, as in the old fork). Task agents' results reach the
-  record through the conversational agent's replies; their intermediate steps are not transcribed, which also keeps noise
-  and attractor risk out of the memory.
+- **A transcript is the record of one agent's own messages, whoever they are with.** For a transcript-enabled group
+  (opt-in, as in the old fork) every message it sends or receives is recorded: the user, and other agents. So Lumen's
+  transcript shows `Lumen → Routine`, `Dispatcher → Lumen` and `Lumen → DMJ` alike, each header carrying both names for
+  agent traffic (a human's own messages carry no recipient, as in the samples). Plain agent names, no "(Agent)" suffix.
+  Tool calls are not messages and are never recorded. Dispatcher and Routine are task agents and need no transcript of
+  their own; what they say to Lumen is already in hers. Traffic that never touches a transcript-enabled agent (for
+  example Dispatcher to Routine) is not recorded anywhere, by design.
+- **The Dispatcher is a router, not a worker.** It does nothing itself: it decomposes, delegates, relays a task agent's
+  questions back, and starts the next Dispatcher session with the results so far. Its grants should be close to nothing
+  (addressing agents, plus whatever its gap-reporting needs), and its prompt stays minimal. The less an agent does, the better it does it.
+- **Overlap is allowed and deliberate.** Lumen and Routine overlap for convenience, and Lumen may bypass the Dispatcher
+  and call Routine directly, provided she remembers Routine's job is Routine's. That is a prompt-level discipline, not
+  something grants can enforce. What the page can do is show it: list the shims and destinations two agents share, so an
+  overlap is a visible decision and not an accident.
 - **The Seeker is a natural task agent** behind the Dispatcher (`memory_recall`), and `memory_remember` writes to
   `00-Inbox/<writer>/` with the writer fixed by the registry.
 
