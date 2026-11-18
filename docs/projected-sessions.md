@@ -1,6 +1,6 @@
 # Projected sessions (design, 2026-11-18)
 
-Status: proposed, not built. Source of the behaviour: `dm-j/lumen-nanoclaw` (`src/modules/projected-sessions/`, `container/agent-runner/src/projected-sessions.ts`).
+Status: approved 2026-11-18 (Pi for every agent, Lumen included; rebuild each turn; briefing with a deadline). P2 (context assembler) built; P1, P3 to P5 not yet. Source of the behaviour: `dm-j/lumen-nanoclaw` (`src/modules/projected-sessions/`, `container/agent-runner/src/projected-sessions.ts`).
 Target: `dm-j/hive-nanoclaw`, branch `hive`. Context: docs/nanoclaw-integration.md (build strategy, cache-aware context, hook inventory).
 
 ## 1. What a projected session is
@@ -57,10 +57,15 @@ message; follow-ups into a warm query resend only what is new; a warm query is d
 - **P5 Deploy**: container dependency pin, image rebuild, `hive` branch release, Ansible pin, a trial agent on nanotest (Computation-like first, then a
   conversational one).
 
+## 4b. Lumen's model
+
+Lumen runs on `role/conversational-agent`, a PrefixRouter alias for Ollama Cloud's Gemma 4 31B (`gemma4:31b-cloud`, `cacheTtlMs: 180000`).
+So for her: the cache probe is the TTL probe (3 minutes; the router's `ttl` answer, or the assembler's time guess if the router cannot answer),
+there is no price cliff, and `coldCutUnits` is optional (set it only if cold fills prove dear). Built: `container/agent-runner/src/projected/`
+in hive-nanoclaw (`hive` branch), 22 tests.
+
 ## 5. Open questions
 
-- **Which provider does Lumen run on?** Pi for all (this design), or Claude for Lumen and Pi for the rest. Claude needs the extra "hold the wake for
-  context" core hook (hook inventory, gap 4) and warm-query bookkeeping.
 - **Values**: N for the tail (old responder 12, compiler lane separate), briefing history cap, the deadline, and the responder model (role/conversational-agent).
 - **Transcript sidecar timing**: it reads the same mailbox rows; build after P3 so the record and the tail cannot disagree.
 - **Recall**: the old agent also had a `recall` tool (the Seeker again, model-initiated). Granted as a shim, separate from the automatic briefing.
