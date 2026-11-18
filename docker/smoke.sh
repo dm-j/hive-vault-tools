@@ -9,7 +9,7 @@ for (const f of ['src/vault.mjs','src/briefing/brief.mjs','src/manager/manager.m
 console.log('all entrypoint modules import')"
 qmd --version
 cat > /tmp/rt.mjs <<'JS'
-const { getLlama } = await import("node-llama-cpp");
+const { getLlama } = await import("/app/node_modules/node-llama-cpp/dist/index.js"); // absolute: ESM resolves relative to this file
 const l = await getLlama({ gpu: false });
 console.log("cpu runtime loads; math cores:", l.cpuMathCores);
 JS
