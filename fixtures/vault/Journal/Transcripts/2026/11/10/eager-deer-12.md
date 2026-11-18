@@ -1,0 +1,3 @@
+- 09:12 user: Booked the Lisbon flights, TP1359 on the 12th. ^evt-0001
+- 09:14 agent: Noted. Insurance still outstanding. ^evt-0002
+- 16:40 user: Dr Chen's assistant confirmed the scan slot for 3 December. ^evt-0003

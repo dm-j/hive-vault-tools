@@ -1,0 +1,135 @@
+// Run a briefing: a Pi SDK session with read-only vault tools and a validating submit tool.
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+import { Vault } from "../vault.mjs";
+import { validateBriefing, renderBriefing, LIMITS } from "./validate.mjs";
+
+const text = (t) => ({ content: [{ type: "text", text: t }], details: {} });
+const here = path.dirname(new URL(import.meta.url).pathname);
+
+export function seekerTools({ vault, context, state, maxToolCalls, maxSubmits }) {
+  return (pi) => {
+    const guardBudget = () => {
+      if (++state.toolCalls > maxToolCalls) throw new Error("tool-call budget exhausted: call submit_briefing now with what you have");
+    };
+    pi.registerTool({
+      name: "search_vault",
+      label: "Search vault",
+      description: "Search the vault's notes. Returns matching notes with snippet lines; block ids (^id) are shown where present so you can cite them.",
+      parameters: Type.Object({
+        query: Type.String({ description: "words or names to look for" }),
+        limit: Type.Optional(Type.Number({ description: "max results (default 8)" })),
+        include_archived: Type.Optional(Type.Boolean({ description: "also search archived/superseded notes (default false)" })),
+      }),
+      async execute(_id, p) {
+        guardBudget();
+        const r = vault.search(p.query, { limit: Math.min(p.limit ?? 8, 15), includeArchived: !!p.include_archived });
+        if (!r.length) return text("(no matches)");
+        return text(r.map((x) => `${x.path}  [${x.status}]  score ${x.score}\n${x.snippets.map((s) => "  | " + s).join("\n")}`).join("\n\n"));
+      },
+    });
+    pi.registerTool({
+      name: "read_wikilink",
+      label: "Read wikilink",
+      description: "Read what a wikilink points to: a whole note, a heading section, or a single block. Use the same form you would cite, e.g. [[Dr Sarah Chen#^a1]].",
+      parameters: Type.Object({ link: Type.String({ description: "a wikilink such as [[Note#^block]]" }) }),
+      async execute(_id, p) {
+        guardBudget();
+        const r = vault.readLink(p.link);
+        if (!r.ok) throw new Error(r.error);
+        const head = `${r.path} (${r.kind}, status ${r.status})${r.notes.length ? " — " + r.notes.join("; ") : ""}`;
+        return text(`${head}\n\n${r.text}`);
+      },
+    });
+    pi.registerTool({
+      name: "backlinks",
+      label: "Backlinks",
+      description: "List notes that link to a given note.",
+      parameters: Type.Object({ note: Type.String({ description: "note name, alias or path" }) }),
+      async execute(_id, p) {
+        guardBudget();
+        const r = vault.backlinks(p.note);
+        if (!r.ok) throw new Error(r.error);
+        return text(r.backlinks.length ? r.backlinks.join("\n") : "(none)");
+      },
+    });
+    pi.registerTool({
+      name: "submit_briefing",
+      label: "Submit briefing",
+      description: "Submit the finished briefing. It is checked mechanically (citations must resolve, every sentence cited, length limits, novelty). If rejected, you get the errors: fix them and submit again. Omit all sections if the vault has nothing new.",
+      parameters: Type.Object({
+        primary: Type.Optional(Type.Object({ topic: Type.String(), paragraph: Type.String() })),
+        secondary: Type.Optional(Type.Object({ topic: Type.String(), bullets: Type.Array(Type.String()) })),
+        tertiary: Type.Optional(Type.Object({ topic: Type.String(), bullet: Type.String() })),
+      }),
+      async execute(_id, p) {
+        if (++state.submits > maxSubmits) throw new Error("too many rejected submissions");
+        const v = validateBriefing(p, { vault, context });
+        if (!v.ok) throw new Error("REJECTED:\n- " + v.errors.join("\n- "));
+        state.accepted = p;
+        return text("Accepted. You are done; reply with one word.");
+      },
+    });
+  };
+}
+
+export function buildUserMessage({ turns, briefings, hint }) {
+  const t = Array.isArray(turns) ? turns.map((x) => `${x.role ?? "?"}: ${x.text}`).join("\n") : String(turns ?? "");
+  return [
+    "<conversation_turns>", t, "</conversation_turns>", "",
+    "<existing_briefings>", briefings || "(none)", "</existing_briefings>", "",
+    hint ? `<hint>\n${hint}\n</hint>\n` : "",
+    "Bring back a briefing as specified. Remember: new information only, every claim cited.",
+  ].join("\n");
+}
+
+export async function runBriefing(request, opts = {}) {
+  const started = Date.now();
+  const vault = new Vault(opts.vaultRoot ?? process.env.VAULT_ROOT ?? "/vault");
+  const modelId = opts.model ?? process.env.BRIEFER_MODEL ?? "role/medium-worker";
+  const routerUrl = opts.routerUrl ?? process.env.ROUTER_URL ?? "http://prefixrouter:8787";
+  const agentDir = fs.mkdtempSync(path.join(os.tmpdir(), "seeker-"));
+  fs.writeFileSync(path.join(agentDir, "models.json"), JSON.stringify({
+    providers: { router: { baseUrl: routerUrl, api: "anthropic-messages", apiKey: "unused-router-holds-the-credential", models: [{ id: modelId }] } },
+  }));
+  const state = { toolCalls: 0, submits: 0, accepted: null };
+  const context = `${Array.isArray(request.turns) ? request.turns.map((x) => x.text).join("\n") : request.turns ?? ""}\n${request.briefings ?? ""}`;
+
+  const modelRuntime = await ModelRuntime.create({ authPath: path.join(agentDir, "auth.json"), modelsPath: path.join(agentDir, "models.json") });
+  await modelRuntime.setRuntimeApiKey("router", "unused");
+  const model = modelRuntime.getModel("router", modelId);
+  if (!model) throw new Error(`model ${modelId} not configured`);
+
+  const systemPrompt = fs.readFileSync(path.join(here, "../../prompts/briefer.md"), "utf8");
+  const loader = new DefaultResourceLoader({
+    cwd: "/tmp", agentDir,
+    extensionFactories: [seekerTools({ vault, context, state, maxToolCalls: opts.maxToolCalls ?? 24, maxSubmits: opts.maxSubmits ?? 4 })],
+    noContextFiles: true,
+    systemPromptOverride: () => systemPrompt,
+    appendSystemPromptOverride: () => [],
+  });
+  await loader.reload();
+  const { session } = await createAgentSession({
+    cwd: "/tmp", agentDir, model, thinkingLevel: "off", modelRuntime, resourceLoader: loader,
+    tools: ["search_vault", "read_wikilink", "backlinks", "submit_briefing"],
+    sessionManager: SessionManager.inMemory("/tmp"),
+    settingsManager: SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: true, maxRetries: 1 } }),
+  });
+  let lastRejection = null;
+  session.subscribe((e) => {
+    if (e.type === "tool_execution_end" && e.toolName === "submit_briefing" && e.isError) lastRejection = JSON.stringify(e.result ?? "").slice(0, 600);
+  });
+  try {
+    await session.prompt(buildUserMessage(request));
+  } finally {
+    session.dispose();
+    fs.rmSync(agentDir, { recursive: true, force: true });
+  }
+  // metadata only: never log content (see vault-conventions section 10)
+  const meta = { ok: !!state.accepted, toolCalls: state.toolCalls, submits: state.submits, ms: Date.now() - started, model: modelId };
+  if (!state.accepted) return { ...meta, error: "no accepted briefing", lastRejection };
+  return { ...meta, structured: state.accepted, markdown: renderBriefing(state.accepted), limits: LIMITS };
+}

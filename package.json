@@ -1,0 +1,12 @@
+{
+  "name": "hive-vault-dev",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "Hive vault manager and seeker tools (Pi SDK)",
+  "scripts": { "test": "node --test test/*.test.mjs" },
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "1.5.2",
+    "typebox": "1.4.7"
+  }
+}
