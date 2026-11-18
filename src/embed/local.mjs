@@ -1,8 +1,10 @@
 // CPU fallback: the same GGUF embedding model qmd uses, via node-llama-cpp. Lazy-loaded, serialized.
 export class LocalEmbedder {
   mode = "in-process";
-  constructor({ modelPath, initialMsPerInput = 3500, importLlama = () => import("node-llama-cpp") }) {
-    this.modelPath = modelPath; this.importLlama = importLlama;
+  // gpu: false (CPU only, the default), "auto" (use a GPU if one works, else CPU), or "cuda" | "vulkan" | "metal".
+  constructor({ modelPath, gpu = false, initialMsPerInput = 3500, importLlama = () => import("node-llama-cpp") }) {
+    this.modelPath = modelPath; this.importLlama = importLlama; this.gpu = gpu;
+    this.device = null;                    // what actually runs the model, known after the first load
     this.msPerInput = initialMsPerInput;   // exponential moving average, updated from real runs
     this.ctx = null; this.chain = Promise.resolve();
   }
@@ -10,7 +12,8 @@ export class LocalEmbedder {
   async #load() {
     if (this.ctx) return;
     const { getLlama } = await this.importLlama();
-    this.llama = await getLlama({ gpu: false });
+    this.llama = await getLlama({ gpu: this.gpu });
+    this.device = this.llama.gpu || "cpu";
     this.model = await this.llama.loadModel({ modelPath: this.modelPath });
     this.ctx = await this.model.createEmbeddingContext();
   }

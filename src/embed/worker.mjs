@@ -6,15 +6,16 @@ import fs from "node:fs";
 import http from "node:http";
 import { FairScheduler, SchedulerError } from "./scheduler.mjs";
 import { LocalEmbedder } from "./local.mjs";
+import { parseGpu } from "./gpu.mjs";
 
 export const LIMITS = { inputs: 64, inputBytes: 64 * 1024, bodyBytes: 2 * 1024 * 1024 };
 const defaultLog = (o) => console.log(JSON.stringify({ t: new Date().toISOString(), svc: "embed-worker", ...o }));
 
-export function createTenantServer({ tenant, scheduler, modelName = "embeddinggemma-300m", budgetMs = 25_000, log = defaultLog }) {
+export function createTenantServer({ tenant, scheduler, modelName = "embeddinggemma-300m", budgetMs = 25_000, log = defaultLog, device = () => null }) {
   const send = (res, status, obj, headers = {}) => { res.writeHead(status, { "content-type": "application/json", ...headers }); res.end(JSON.stringify(obj)); };
   return http.createServer(async (req, res) => {
     try {
-      if (req.method === "GET" && req.url === "/health") return send(res, 200, { ok: true, model: modelName, tenant, queued: scheduler.queued(tenant), stats: scheduler.stats.get(tenant) ?? null });
+      if (req.method === "GET" && req.url === "/health") return send(res, 200, { ok: true, model: modelName, device: device(), tenant, queued: scheduler.queued(tenant), stats: scheduler.stats.get(tenant) ?? null });
       if (req.method !== "POST" || !/^\/v1\/embeddings\/?$/.test(req.url)) return send(res, 404, { error: { message: "not found" } });
       const chunks = []; let size = 0;
       for await (const c of req) { size += c.length; if (size > LIMITS.bodyBytes) return send(res, 413, { error: { message: "body too large" } }); chunks.push(c); }
@@ -43,10 +44,10 @@ export function systemdSockets(env) {
 export async function main(env = process.env) {
   const modelPath = env.EMBED_LOCAL_MODEL_PATH;
   if (!modelPath) { console.error("set EMBED_LOCAL_MODEL_PATH"); process.exit(64); }
-  const embedder = new LocalEmbedder({ modelPath, initialMsPerInput: 300 });
+  const embedder = new LocalEmbedder({ modelPath, gpu: parseGpu(env.EMBED_GPU), initialMsPerInput: 300 });
   const scheduler = new FairScheduler({ embed: (inputs) => embedder.embed(inputs), maxQueuedPerTenant: Number(env.WORKER_MAX_QUEUED ?? 256) });
   const servers = [];
-  const make = (tenant) => createTenantServer({ tenant, scheduler, modelName: env.WORKER_MODEL_NAME ?? "embeddinggemma-300m", budgetMs: Number(env.EMBED_BUDGET_MS ?? 25000) });
+  const make = (tenant) => createTenantServer({ tenant, scheduler, modelName: env.WORKER_MODEL_NAME ?? "embeddinggemma-300m", budgetMs: Number(env.EMBED_BUDGET_MS ?? 25000), device: () => embedder.device });
   for (const { tenant, fd } of systemdSockets(env)) { const s = make(tenant); s.listen({ fd }); servers.push(s); defaultLog({ listening: tenant, via: "systemd" }); }
   for (const pair of (env.WORKER_SOCKETS ?? "").split(",").filter(Boolean)) {
     const [tenant, path] = pair.split("=");

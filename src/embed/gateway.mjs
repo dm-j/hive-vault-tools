@@ -82,7 +82,7 @@ export class EmbeddingGateway {
   health() {
     return {
       remote: this.remote ? { host: this.remote.host, via: this.remote.via, tls: this.remote.tls, model: this.remote.model, incompatible: this.remoteIncompatible, breaker: this.breaker.snapshot() } : null,
-      cpu: this.local ? { mode: this.local.mode, ready: !!this.local.ctx, msPerInput: Math.round(this.local.msPerInput) } : null,
+      cpu: this.local ? { mode: this.local.mode, device: this.local.device ?? null, ready: !!this.local.ctx, msPerInput: Math.round(this.local.msPerInput) } : null,
       fallback: this.fallback, dims: this.dims, stats: { ...this.stats },
     };
   }

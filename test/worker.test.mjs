@@ -119,3 +119,18 @@ test("config: exactly one CPU backend may be chosen", () => {
   assert.throws(() => startGateway({ EMBED_LOCAL_MODEL_PATH: "/m.gguf", EMBED_LOCAL_SOCKET: "/s.sock" }), /choose one CPU backend/);
   assert.throws(() => startGateway({}), /configure EMBED_REMOTE_URL and\/or a CPU backend/);
 });
+
+test("GPU is a setting: passed to the runtime, reported as the device, and CPU stays the default", async () => {
+  const { LocalEmbedder } = await import("../src/embed/local.mjs");
+  const { parseGpu } = await import("../src/embed/gpu.mjs");
+  const seen = [];
+  const fake = (gpuFound) => () => Promise.resolve({ getLlama: async ({ gpu }) => { seen.push(gpu); return { gpu: gpu === "auto" ? gpuFound : gpu, loadModel: async () => ({ createEmbeddingContext: async () => ({ contextSize: 2048, getEmbeddingFor: async () => ({ vector: [1, 2, 3] }) }), tokenize: () => [], detokenize: () => "" }) }; } });
+  const cpu = new LocalEmbedder({ modelPath: "/m", importLlama: fake("cuda") });
+  await cpu.embed(["x"]); assert.equal(cpu.device, "cpu"); assert.equal(seen[0], false);
+  const auto = new LocalEmbedder({ modelPath: "/m", gpu: "auto", importLlama: fake("vulkan") });
+  await auto.embed(["x"]); assert.equal(auto.device, "vulkan");
+  const noGpu = new LocalEmbedder({ modelPath: "/m", gpu: "auto", importLlama: fake(false) });
+  await noGpu.embed(["x"]); assert.equal(noGpu.device, "cpu", "auto falls back to CPU when there is no GPU");
+  assert.equal(parseGpu(undefined), false); assert.equal(parseGpu("false"), false); assert.equal(parseGpu("auto"), "auto");
+  assert.throws(() => parseGpu("opencl"), /EMBED_GPU must be/);
+});

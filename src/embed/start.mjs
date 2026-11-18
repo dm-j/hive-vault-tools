@@ -5,6 +5,7 @@ import { CircuitBreaker } from "./breaker.mjs";
 import { RemoteEmbedder } from "./remote.mjs";
 import { LocalEmbedder } from "./local.mjs";
 import { SocketLocalEmbedder } from "./local-socket.mjs";
+import { parseGpu } from "./gpu.mjs";
 import { EmbeddingGateway } from "./gateway.mjs";
 import { createServer } from "./server.mjs";
 
@@ -27,7 +28,7 @@ export function startGateway(env = process.env, { log = defaultLog } = {}) {
   if (env.EMBED_LOCAL_MODEL_PATH && env.EMBED_LOCAL_SOCKET) throw new Error("choose one CPU backend: EMBED_LOCAL_MODEL_PATH (in-process) or EMBED_LOCAL_SOCKET (host worker)");
   const local = fallback !== "cpu" ? null
     : env.EMBED_LOCAL_SOCKET ? new SocketLocalEmbedder({ socketPath: env.EMBED_LOCAL_SOCKET, model: env.EMBED_WORKER_MODEL ?? "embeddinggemma-300m", timeoutMs: num("EMBED_BUDGET_MS", 25000) })
-    : env.EMBED_LOCAL_MODEL_PATH ? new LocalEmbedder({ modelPath: env.EMBED_LOCAL_MODEL_PATH })
+    : env.EMBED_LOCAL_MODEL_PATH ? new LocalEmbedder({ modelPath: env.EMBED_LOCAL_MODEL_PATH, gpu: parseGpu(env.EMBED_GPU) })
     : null;
   if (!remote && !local) throw new Error("configure EMBED_REMOTE_URL and/or a CPU backend (EMBED_LOCAL_MODEL_PATH or EMBED_LOCAL_SOCKET)");
 
