@@ -40,7 +40,9 @@ export class EmbeddingGateway {
 
   async embed(inputs) {
     const deadline = this.now() + this.budgetMs;
+    const recovering = this.breaker.state !== "closed";
     if (this.remote && this.breaker.allow()) {
+      if (recovering && this.local && !this.remoteIncompatible) this.needCanary = true; // the box may be serving a different model now
       try {
         if (this.needCanary) await this.#canary();
         const v = await this.remote.embed(inputs, { timeoutMs: Math.min(this.remote.timeoutMs, Math.max(1000, deadline - this.now())) });
@@ -65,6 +67,12 @@ export class EmbeddingGateway {
     const v = await this.local.embed(inputs);
     this.stats.cpuCalls++; this.stats.cpuInputs += inputs.length;
     return { vectors: v.map(l2), backend: "cpu" };
+  }
+
+  // Called at startup so the first request does not pay for the model load and the canary. Never throws.
+  async warm() {
+    if (!this.remote || !this.local || !this.needCanary || !this.breaker.allow()) { if (this.local && !this.remote) await this.local.embed(["warm"]).catch(() => {}); return; }
+    try { await this.#canary(); this.breaker.success(); } catch { /* #canary already recorded why; the first request will retry or fall back */ }
   }
 
   health() {

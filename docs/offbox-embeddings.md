@@ -10,6 +10,19 @@ remote OpenAI-compatible embeddings server; the gateway tries the **off-box serv
   strings must give cosine >= 0.95 on both. If not, the box is refused and `/health` says why. A bigger model on the
   box cannot be mixed with the CPU one; use `EMBED_FALLBACK=none` for that (keyword-only search while the box is away).
 - **Vectors are unit-normalized** by the gateway, whichever backend produced them.
+- **Warm-up and recovery.** The gateway loads the CPU model and runs the canary at startup (so the first request does
+  not pay for it), and repeats the canary whenever the box comes back after an outage (it may have been rebuilt with a
+  different model).
+
+## Measured (qmd 2.9.0 against the gateway, offline, CPU-only host, 11 short notes)
+- qmd sent all 11 chunks in one request. Short pages embed on CPU at about 0.3 s each (the 3 s figure is for
+  900-token chunks), so the fallback covers normal indexing of compiled pages, not just queries.
+- Box stopped: the breaker opened after 2 failures, a new page was embedded on CPU in about 1 s, a semantic query was
+  embedded on CPU in 70 ms and found the new page. Box restarted: one probe after the open time closed the breaker.
+- Vectors from both backends live in one index; qmd sees a single embedding space.
+- The e2e harness (`spike/e2e.sh`) used a CPU-bound stand-in for the box, so its cold starts (8 to 12 s) are an artifact
+  of the stand-in, not of a real GPU box.
+- qmd result URIs carry a `?index=<name>` suffix when a named index is used; strip it when mapping hits to vault paths.
 - **CPU fallback is for what fits.** CPU is about 3 s per 900-token chunk. A batch that cannot finish inside the time
   budget (`EMBED_BUDGET_MS`, default 25 s, below qmd's 30 s limit) gets `503` + `Retry-After`, and qmd retries later.
   Queries (one short input) always fit, so search keeps working.

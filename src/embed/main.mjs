@@ -28,3 +28,4 @@ const gateway = new EmbeddingGateway({
 const server = createServer(gateway, { spaceId, log: (o) => console.log(JSON.stringify({ t: new Date().toISOString(), ...o })) });
 server.listen(num("EMBED_PORT", 8191), env.EMBED_HOST ?? "0.0.0.0", () =>
   console.log(JSON.stringify({ listening: true, space: spaceId, remote: remote?.host ?? null, cpuFallback: !!local })));
+gateway.warm().then(() => console.log(JSON.stringify({ warmed: true, ...gateway.health().remote && { breaker: gateway.health().remote.breaker.state, incompatible: gateway.health().remote.incompatible } })));

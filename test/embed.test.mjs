@@ -10,8 +10,8 @@ import { createServer } from "../src/embed/server.mjs";
 const vecA = (t) => Array.from({ length: 8 }, (_, i) => 1 + ((t.charCodeAt(i % t.length) * (i + 3)) % 17));
 const vecB = (t) => Array.from({ length: 8 }, (_, i) => 1 + ((t.charCodeAt((i * 5 + 1) % t.length) * (i + 7)) % 23) * (i % 2 ? -1 : 1));
 function fakeBackend(fn, { fail = false, ms = 10 } = {}) {
-  const b = { calls: 0, inputs: 0, fail, msPerInput: ms, ctx: true, timeoutMs: 8000, host: "fake:1", model: "m",
-    async embed(inputs) { b.calls++; b.inputs += inputs.length; if (b.fail) throw Object.assign(new RemoteError("down"), {}); return inputs.map(fn); } };
+  const b = { calls: 0, inputs: 0, fail, fn, msPerInput: ms, ctx: true, timeoutMs: 8000, host: "fake:1", model: "m",
+    async embed(inputs) { b.calls++; b.inputs += inputs.length; if (b.fail) throw Object.assign(new RemoteError("down"), {}); return inputs.map(b.fn); } };
   return b;
 }
 function mkGateway(over = {}) {
@@ -177,4 +177,30 @@ test("math helpers", () => {
   assert.ok(Math.abs(cosine([1, 0], [1, 0]) - 1) < 1e-12);
   assert.ok(Math.abs(cosine([1, 0], [0, 1])) < 1e-12);
   assert.deepEqual(l2([3, 4]), [0.6, 0.8]);
+});
+
+test("warm-up runs the canary before the first request, and never throws", async () => {
+  const { g, remote, local } = mkGateway();
+  await g.warm();
+  assert.equal(g.needCanary, false);
+  assert.equal(local.calls, 1);
+  const calls = remote.calls;
+  await g.embed(["first real request"]);
+  assert.equal(remote.calls, calls + 1, "the request itself is the only remote call left");
+  const down = mkGateway(); down.remote.fail = true;
+  await down.g.warm();                                   // must not throw
+  assert.equal((await down.g.embed(["x"])).backend, "cpu");
+});
+
+test("the canary is repeated on recovery: a box that comes back serving a different model is refused", async () => {
+  const { g, remote, clock } = mkGateway();
+  await g.embed(["a"]);                                  // canary passes, remote in use
+  remote.fail = true;
+  await g.embed(["b"]); await g.embed(["c"]);            // breaker opens
+  assert.equal(g.breaker.state, "open");
+  remote.fail = false; remote.fn = vecB;                 // the box was rebuilt with another model
+  clock.t += 1001;
+  const r = await g.embed(["d"]);                        // probe -> canary -> mismatch
+  assert.equal(r.backend, "cpu");
+  assert.match(g.health().remote.incompatible, /differs from the local fallback/);
 });
