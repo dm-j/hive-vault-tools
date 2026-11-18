@@ -1,0 +1,68 @@
+# Integrating the vault system with NanoClaw (design notes, 2026-11-18)
+
+Status: decisions recorded, nothing built. The older customised fork (`dm-j/lumen-nanoclaw`) is the specification and a
+source of tests; `dm-j/hive-nanoclaw` (currently identical to upstream, 0 commits ahead) is where the work lands.
+
+## 1. Getting the code in without a fork that drifts
+
+- **One build, many configurations.** Every deployment on a host runs the same pinned NanoClaw tree and image, as with
+  PrefixRouter and the vault tools. Per-agent differences are data (grants, flags, writer id, model role), never code.
+- **A `hive` branch** = an upstream release tag + a short series of topic commits, rebased onto each upstream release,
+  tagged `hive-vN`, commit pinned in Ansible, asserted by `hive verify`. Each commit carries a test.
+- **Adds, not edits.** New features are self-registering modules plus a one-line barrel import. Core edits are small hooks,
+  offered upstream where generic. Upstream's own rule: a skill full of reach-ins means that spot in core wants a hook.
+  The old fork added 79 files and modified about 40 upstream ones (largest: agent-route 278 lines, runner core.ts 234,
+  container-runner 182, poll-loop 171); that is the footprint to avoid.
+- **Port, do not carry the old diff.** Re-implement against upstream's current seams (`registerDeliveryAction`,
+  `registerResource`, the guard seam, router/delivery hooks used by cross-session-context).
+- **Rebase canary.** A scheduled job rebases the series on upstream `main` and runs the tests, so conflicts arrive small.
+- **Transcripts first as an out-of-tree sidecar** (reads `inbound.db`/`outbound.db`, no NanoClaw patch). Unverified:
+  whether delivered state is readable from outside. Spike before committing.
+- **Still to do:** the hook inventory against upstream HEAD (which hooks exist, which are missing).
+
+## 2. Three levels of authority
+
+| Level | Who | Can do | Surface |
+|---|---|---|---|
+| Hive (operator) | the operator | create and provision deployments (Linux user, rootless Docker, PrefixRouter, vault, Syncthing); declare the **ceiling** of what a deployment may be granted | Hive provisioning UI; inventory and Ansible |
+| Deployment | the agent's user | set values, add subagents, check and uncheck **grants** within the ceiling | a management page per deployment, running in the tenant's account |
+| Agent | the model | nothing about its own tools, grants or identity | none |
+
+Grants are data, changed through guarded commands (`ncl shims grant|revoke`, the same for destinations and model role), so
+the page is a front end over commands that also work without it. `hive verify` asserts grants are within the ceiling.
+
+Three kinds of grant per agent group, all following the same ceiling-and-grants model:
+1. **Shims** (tools): which MCP shims the group may call. Shims that touch secrets go through OneCLI; the ceiling records
+   which, so verify refuses a grant where the gateway is not configured.
+2. **Destinations**: which other agents it may address (agent-to-agent).
+3. **Model role**: which PrefixRouter role it runs on.
+
+Manifest changes take effect at container spawn; the page shows "pending restart" or restarts.
+
+## 3. Agents are narrow, and sessions are often transient
+
+Lumen's installation: a conversational agent (projected session), a **Dispatcher** (decomposes the task by one step,
+picks an agent, manages that step to completion, backtracks on failure, then starts a new Dispatcher session carrying
+results so far, steps completed and the original task, until the remaining problem is trivial), and task agents
+(Computation: ad-hoc scripts for arithmetic and dates; Routine: calendar). Principle: a model that does less does it
+vastly better, and a transient session passes on only results, which keeps context lean.
+
+This is the Manager/Seeker pattern (docs/manager-and-seeker.md) applied to NanoClaw: narrow typed contract, only the granted
+tools, bounded work, results validated before they flow on. It has consequences here:
+- **Grants are small by design.** A task agent gets the shims for its one job; the Dispatcher gets little more than the
+  ability to address agents. The management page should make a minimal grant the easy default.
+- **Writer ids follow the agent group**, not the session or thread. Transient sessions of one group share its writer id.
+  The writer id is host-owned config (registry env), never announced by the agent.
+- **Only conversational agents write transcripts** (opt-in per group, as in the old fork). Task agents' results reach the
+  record through the conversational agent's replies; their intermediate steps are not transcribed, which also keeps noise
+  and attractor risk out of the memory.
+- **The Seeker is a natural task agent** behind the Dispatcher (`memory_recall`), and `memory_remember` writes to
+  `00-Inbox/<writer>/` with the writer fixed by the registry.
+
+## 4. Open questions
+
+- Hive UI versus the upstream dashboard skill for the per-deployment page (leaning: Hive UI, dashboard read-only).
+- How the management page authenticates the agent's user, given the tenant boundary and operator-blind goal.
+- Shim credentials: through OneCLI (decided) and what the ceiling must record to enforce it.
+- Where shims execute if the controller runs in a container, and how the pinned tools reach it.
+- Whether the Dispatcher's agent-to-agent grants are managed on the same page as shim grants.
