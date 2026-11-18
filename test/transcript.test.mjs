@@ -14,7 +14,7 @@ test("block ids follow the vault's convention", () => {
   assert.equal(blockId({ from: "David Markham-Jones", ts: "2026-11-16T07:20:12-06:00" }), "david-markham-jones-20261116t072012-0600");
   assert.equal(blockId({ from: "A", ts: "2026-11-16T07:20:12+01:00" }), "a-20261116t072012p0100");
   assert.equal(blockId({ from: "A", ts: "2026-11-16T07:20:12Z" }), "a-20261116t072012z");
-  assert.equal(transcriptPath("x", "2026-11-16T20:00:00-06:00"), "Journal/Transcripts/2026/11/17/x.md");
+  assert.equal(transcriptPath("x", "2026-11-16T20:00:00-06:00"), "Journal/Transcripts/2026/11/16/x.md");
 });
 
 test("append writes a citable quote block and round-trips", () => {

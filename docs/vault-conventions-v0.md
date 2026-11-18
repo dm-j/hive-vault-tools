@@ -174,7 +174,7 @@ Citations into a sealed transcript are stable because the file never changes.
   sender (`--recipient` when there is one) plus the local timestamp, `-0600` for a negative offset, `p0100` for a
   positive one, `z` for UTC; a same-second collision from one sender gets `-2`, `-3`. Ids are unique within their file,
   and a citation always carries the file path. The optional **subject** is a cue for search and is never shown to the
-  user. The file's day is the UTC day of the message. `src/transcript.mjs` (`cli.mjs append`) is the producer: no
+  user. The file's day is the local calendar day written in the message's own timestamp (no conversion). `src/transcript.mjs` (`cli.mjs append`) is the producer: no
   model, validates, appends in one write, idempotent on identical content, never rewrites earlier text, and recovers from a torn
   final write. Each instance appends only to its own file, so Syncthing never sees two writers.
 - **Sealing.** After UTC midnight plus a grace period, the manager seals the

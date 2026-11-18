@@ -1,5 +1,5 @@
 // Transcript producer: deterministic, no LLM. Appends one message to the instance's own transcript file.
-//   Journal/Transcripts/YYYY/MM/DD/<instance>.md   (UTC day of the message; one writer per file; append only)
+//   Journal/Transcripts/YYYY/MM/DD/<instance>.md   (the local day of the message; one writer per file; append only)
 // Each message is a Markdown quote block followed by a block id, so a digest can cite it: [[...#^id]].
 //   > **Lumen → DMJ - 2026-11-16T07:15:00-06:00** optional subject
 //   > body line
@@ -36,8 +36,8 @@ export function blockId({ from, to, ts }) {
 }
 
 export function transcriptPath(instance, ts) {
-  const u = parseTs(ts).utc.toISOString();
-  return `Journal/Transcripts/${u.slice(0, 4)}/${u.slice(5, 7)}/${u.slice(8, 10)}/${instance}.md`;
+  const t = parseTs(ts);   // the local calendar day, as written in the timestamp (no conversion)
+  return `Journal/Transcripts/${t.y}/${t.mo}/${t.d}/${instance}.md`;
 }
 
 export function renderBlock({ from, to, ts, subject, body, id }) {
@@ -95,7 +95,7 @@ export function appendMessage(vaultRoot, msg) {
   fs.mkdirSync(path.dirname(abs), { recursive: true });
   let prefix = "";
   if (existing === null) {
-    const day = parseTs(ts).utc.toISOString().slice(0, 10);
+    const t = parseTs(ts), day = `${t.y}-${t.mo}-${t.d}`;
     prefix = `---\nkind: transcript\ninstance: ${instance}\nday: ${day}\n---\n\n`;
   } else if (!existing.endsWith("\n")) prefix = "\n\n";   // a torn final write: end it, then a blank line
   else if (!existing.endsWith("\n\n")) prefix = "\n";
