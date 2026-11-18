@@ -112,7 +112,7 @@ export async function runBriefing(request, opts = {}) {
 
   const systemPrompt = fs.readFileSync(path.join(here, "../../prompts/briefer.md"), "utf8")
     .replaceAll("{{secondaryBullets}}", String(request.format?.secondaryBullets ?? 5))
-    .replaceAll("{{primaryWords}}", String(request.format?.primaryWords ?? 120));
+    .replaceAll("{{primaryWords}}", String(request.format?.primaryWords ?? 80));
   const loader = new DefaultResourceLoader({
     cwd: "/tmp", agentDir,
     extensionFactories: [seekerTools({ vault, searcher, context, format: request.format ?? {}, state, maxToolCalls: opts.maxToolCalls ?? 24, maxSubmits: opts.maxSubmits ?? 4 })],

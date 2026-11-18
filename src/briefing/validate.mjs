@@ -2,7 +2,7 @@
 import { findWikilinks } from "../vault.mjs";
 
 export const TAGS = ["CERTAIN", "SPECULATIVE", "DOUBTFUL", "UNCERTAIN"];
-export const DEFAULT_FORMAT = { primaryWords: 120, bulletWords: 45, secondaryBullets: 5, tertiaryBullets: 1, seeAlso: 5, tags: true, noveltyOverlap: 0.6 };
+export const DEFAULT_FORMAT = { primaryWords: 80, bulletWords: 30, secondaryBullets: 5, tertiaryBullets: 1, seeAlso: 5, tags: true, noveltyOverlap: 0.6 };
 export const EMPTY_LINE = "No relevant prior history found for this topic.";
 
 const TAG_RE = new RegExp(`\\((?:${TAGS.join("|")})\\)`, "g");

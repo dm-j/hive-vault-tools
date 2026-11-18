@@ -92,7 +92,7 @@ test("rejects restating the context; requires primary for secondary; word limits
   assert.match(validateBriefing({ primary: { paragraph: ok("The follow-up scan is booked for three December at the clinic. [[Chen#^a1]]") } }, { vault: v, context: ctx }).errors.join(), /restates/);
   assert.match(validateBriefing({ secondary: { bullets: [ok("x [[Chen]]")] } }, { vault: v }).errors.join(), /without a primary/);
   const long = Array(130).fill("word").join(" ") + ". (CERTAIN) [[Chen]]";
-  assert.match(validateBriefing({ primary: { paragraph: long } }, { vault: v }).errors.join(), /words, limit 120/);
+  assert.match(validateBriefing({ primary: { paragraph: long } }, { vault: v }).errors.join(), /words, limit 80/);
   assert.match(validateBriefing({ primary: { paragraph: "A. (CERTAIN) [[Chen]]\n\nB. (CERTAIN) [[Chen]]" } }, { vault: v }).errors.join(), /single paragraph/);
 });
 

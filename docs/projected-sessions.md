@@ -70,7 +70,7 @@ message; follow-ups into a warm query resend only what is new; a warm query is d
 - Retention, measured (20-exchange simulation, share of the variable part of each request that is a byte-identical prefix of the previous one;
   the fixed system and tools prefix is reused in both): `count` (last 3 + new) 43% overall, because the oldest briefing leaves from the middle of the
   tail each turn; `window` (briefings since the window start, never fewer than 3 + new) 76%, at the cost of more briefings in the tail (up to one per
-  exchange in the window). `count` is the specified rule and the default; `window` is a one-line switch, better when cached input is cheap.
+  exchange in the window). `window` is the default (decided 2026-11-18: Gemma 4 on Ollama has a ~3 min cache TTL, so resets are frequent and the window stays short); `count` remains available. Briefer caps tightened to 80-word primary, 30-word bullets.
 
 ## 4b. Lumen's model
 
