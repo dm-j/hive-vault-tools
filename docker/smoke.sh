@@ -1,0 +1,17 @@
+#!/bin/sh
+# Smoke test of a built image (no network, no model): every entrypoint's code loads, qmd runs, the CPU runtime loads.
+# Usage: docker run --rm --entrypoint sh IMAGE /app/docker/smoke.sh   (copied into the image at /app/docker/)
+set -e
+cd /app
+node --input-type=module -e "await import('@earendil-works/pi-coding-agent'); await import('typebox'); console.log('pi sdk + typebox load')"
+node --input-type=module -e "
+for (const f of ['src/vault.mjs','src/briefing/brief.mjs','src/manager/manager.mjs','src/manager/compile.mjs','src/search/qmd.mjs','src/search/service.mjs','src/embed/start.mjs','src/embed/worker.mjs']) await import('/app/'+f);
+console.log('all entrypoint modules import')"
+qmd --version
+cat > /tmp/rt.mjs <<'JS'
+const { getLlama } = await import("node-llama-cpp");
+const l = await getLlama({ gpu: false });
+console.log("cpu runtime loads; math cores:", l.cpuMathCores);
+JS
+node /tmp/rt.mjs
+git --version
