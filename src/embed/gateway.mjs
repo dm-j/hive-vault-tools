@@ -25,7 +25,8 @@ export class EmbeddingGateway {
   async #canary() {
     try {
       const r = await this.remote.embed(CANARY);          // remote first: if it is down, no CPU is spent
-      this.localCanary ??= await this.local.embed(CANARY); // computed once, then cached
+      try { this.localCanary ??= await this.local.embed(CANARY); } // computed once, then cached
+      catch { throw new GatewayError(503, "cannot verify the remote model: the CPU embedder is unavailable", 30); }
       const l = this.localCanary;
       if (r[0].length !== l[0].length) throw new Error(`dimensions differ: remote ${r[0].length}, local ${l[0].length}`);
       const worst = Math.min(...r.map((v, i) => cosine(v, l[i])));
@@ -50,7 +51,8 @@ export class EmbeddingGateway {
         this.stats.remoteCalls++; this.stats.remoteInputs += inputs.length;
         return { vectors: v.map(l2), backend: "remote" };
       } catch (e) {
-        if (!this.remoteIncompatible) this.breaker.failure(e);
+        if (e instanceof GatewayError) this.breaker.probing = false;      // not the remote's fault; let the next call probe again
+        else if (!this.remoteIncompatible) this.breaker.failure(e);
         if (this.remote && !this.remoteIncompatible && e.retryable === false) this.needCanary = !!this.local;
       }
     }
@@ -64,7 +66,9 @@ export class EmbeddingGateway {
       this.stats.refused++;
       throw new GatewayError(503, `batch of ${inputs.length} is too large for CPU fallback within the time budget; retry when the off-box embedder is back`, Math.ceil((this.breaker.retryAfterMs() || 30_000) / 1000));
     }
-    const v = await this.local.embed(inputs);
+    let v;
+    try { v = await this.local.embed(inputs); }
+    catch (e) { this.stats.refused++; throw new GatewayError(503, "CPU embedding is unavailable", 30); }
     this.stats.cpuCalls++; this.stats.cpuInputs += inputs.length;
     return { vectors: v.map(l2), backend: "cpu" };
   }
@@ -78,7 +82,7 @@ export class EmbeddingGateway {
   health() {
     return {
       remote: this.remote ? { host: this.remote.host, via: this.remote.via, tls: this.remote.tls, model: this.remote.model, incompatible: this.remoteIncompatible, breaker: this.breaker.snapshot() } : null,
-      cpu: this.local ? { ready: !!this.local.ctx, msPerInput: Math.round(this.local.msPerInput) } : null,
+      cpu: this.local ? { mode: this.local.mode, ready: !!this.local.ctx, msPerInput: Math.round(this.local.msPerInput) } : null,
       fallback: this.fallback, dims: this.dims, stats: { ...this.stats },
     };
   }

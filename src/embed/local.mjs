@@ -1,5 +1,6 @@
 // CPU fallback: the same GGUF embedding model qmd uses, via node-llama-cpp. Lazy-loaded, serialized.
 export class LocalEmbedder {
+  mode = "in-process";
   constructor({ modelPath, initialMsPerInput = 3500, importLlama = () => import("node-llama-cpp") }) {
     this.modelPath = modelPath; this.importLlama = importLlama;
     this.msPerInput = initialMsPerInput;   // exponential moving average, updated from real runs
@@ -12,6 +13,13 @@ export class LocalEmbedder {
     this.llama = await getLlama({ gpu: false });
     this.model = await this.llama.loadModel({ modelPath: this.modelPath });
     this.ctx = await this.model.createEmbeddingContext();
+  }
+
+  // Free the working memory (the mapped weights stay in the page cache); the next embed() reloads.
+  async unload() {
+    await this.chain.catch(() => {});
+    try { await this.ctx?.dispose?.(); await this.model?.dispose?.(); } catch {}
+    this.ctx = null; this.model = null;
   }
 
   embed(inputs) {
