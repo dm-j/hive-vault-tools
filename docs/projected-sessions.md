@@ -1,0 +1,66 @@
+# Projected sessions (design, 2026-11-18)
+
+Status: proposed, not built. Source of the behaviour: `dm-j/lumen-nanoclaw` (`src/modules/projected-sessions/`, `container/agent-runner/src/projected-sessions.ts`).
+Target: `dm-j/hive-nanoclaw`, branch `hive`. Context: docs/nanoclaw-integration.md (build strategy, cache-aware context, hook inventory).
+
+## 1. What a projected session is
+
+A conversational agent that **never resumes its provider transcript**. On every wake its context is built fresh from three things:
+1. a **briefing**: what the vault knows that is relevant to the incoming message, compiled by a narrow agent (the briefer), cited, new information only;
+2. a **literal tail**: the last N to 2N turns of the conversation, verbatim, in a byte-stable form so the provider's prompt cache keeps hitting;
+3. the **new message(s)**.
+
+Everything else the agent knows comes from the vault, through the briefer and a recall tool. This keeps context small, cheap and free of
+accumulated drift, and it is the paradigm all of David's conversational agents run on.
+
+Old fork, in order, per wake: compile briefing (previous briefing + up to N past briefings + a compiler-lane tail + the new batch, through a briefer
+subagent that searches the vault; discard failures and "peculiar" output, keep the last good briefing; a no-op sentinel is shown once and not stored)
+-> render the responder's tail (anchored: start fixed, grow N to 2N, reset to the last N at 2N, or when PrefixRouter's `/cache-status` says the cache
+is cold) -> write `briefing.md` and `recent-turns.md` -> the container starts a query whose first prompt is `<briefing>`, `<recent-turns>`, then the
+message; follow-ups into a warm query resend only what is new; a warm query is dropped after K follow-ups or when the cache expires.
+
+## 2. Mapping to Hive
+
+| Piece | Old fork | Hive |
+|---|---|---|
+| Briefer | `claude -p --agent briefer` through a host shim | **the Seeker** (`POST /v1/brief {turns, briefings, hint}`): typed request, read-only tools, one validated `submit_briefing`, bounded budgets. Already deployed |
+| Who calls it | the host, awaited before the container may read the message | the **provider** in the container asks the host through a delivery action (`brief_request`), which calls the deployment's Seeker socket; no vault or socket mount in the agent container |
+| Per-session state (last briefing, history, tail anchor) | host DB tables (migrations 023, 025, 027, 028) | the session mailbox's own key-value state (`getState`/`setState`): no migration, no host tables, survives restarts, per conversation |
+| Tail source | host reads `messages_in` and `messages_out` | the provider reads the same rows from its own mailbox: completed inbound chat and delivered outbound chat, agent-to-agent included |
+| Cache policy | `checkCache` then a 2N count | **plan probe**: before sending, the provider asks `/cache-status` with `plan: {units}` and obeys `advice` (docs/nanoclaw-integration.md 3d) |
+| Context assembly | host writes files, runner prepends XML blocks | the **Pi provider assembles** system prompt, briefing, tail and message itself. Pi builds its context each wake, so this is not a core patch |
+| Lifecycle | per-group flag plus a marker file | a per-group provider choice (`pi`) and a `projected` setting; the provider never stores or resumes a continuation |
+
+## 3. Decisions proposed
+
+1. **Rebuild every turn; no warm queries.** The old follow-up delta logic exists to keep a Claude query warm. With a byte-stable anchored tail the
+   provider's cache gives the same saving, so each message builds a fresh Pi session from (system, briefing, tail, message). Less state, nothing to reset.
+2. **Briefing with a deadline, not a wall.** The briefer takes 20 to 90 s. Wait up to a deadline (proposed 25 s) for it; past that, answer with the
+   last good briefing and let the compile finish for the next turn (stale while revalidate). A failed or unusable briefing never blocks and never replaces
+   the last good one.
+3. **Tail policy.** Per wake: `cache` cold means reset to the last N turns; warm and `advice: ok` means keep the anchor and grow to 2N; `advice: cut`
+   means cut the oldest tail turns, then older briefings, until the planned units fit `maxUnits`. The decision and its reason are logged, metadata only.
+4. **Briefings are derived, never evidence.** They are stored in session state, never written to the vault or a transcript, and the Seeker treats prior
+   briefings as "already known, do not restate". Capped history. This is the attractor rule (vault-conventions section 13b).
+5. **Tool calls are not in the tail.** Only messages (user, agent, agent-to-agent) cross turns, as in the transcript record. Tool use lives and dies inside one turn.
+
+## 4. Build order (each step testable alone)
+
+- **P1 Pi provider skeleton** (`container/agent-runner/src/providers/pi.ts`, skill payload): `AgentProvider` over `@earendil-works/pi-coding-agent` (pinned
+  exactly; the agent-runner has no supply-chain age gate), the registered MCP tools exposed as Pi tools (so shims and core tools work), router base URL and
+  session header on every request. Tested with a scripted model.
+- **P2 Context assembler**: pure functions. Tail rendering (blockquotes, local time with offset, sender names), anchored growth and reset, unit counting
+  (bytes / 4, the router's measure), cut-to-fit, briefing history. Tested exhaustively without a model.
+- **P3 Briefing path**: the `brief_request` delivery action and module (calls the Seeker socket), the container client with the deadline and stale-while-
+  revalidate, session-state persistence, failure handling. Tested with a fake Seeker.
+- **P4 Integration**: `projected` per group; the provider composes P2 and P3; end to end against a mock router and Seeker.
+- **P5 Deploy**: container dependency pin, image rebuild, `hive` branch release, Ansible pin, a trial agent on nanotest (Computation-like first, then a
+  conversational one).
+
+## 5. Open questions
+
+- **Which provider does Lumen run on?** Pi for all (this design), or Claude for Lumen and Pi for the rest. Claude needs the extra "hold the wake for
+  context" core hook (hook inventory, gap 4) and warm-query bookkeeping.
+- **Values**: N for the tail (old responder 12, compiler lane separate), briefing history cap, the deadline, and the responder model (role/conversational-agent).
+- **Transcript sidecar timing**: it reads the same mailbox rows; build after P3 so the record and the tail cannot disagree.
+- **Recall**: the old agent also had a `recall` tool (the Seeker again, model-initiated). Granted as a shim, separate from the automatic briefing.
