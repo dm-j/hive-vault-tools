@@ -83,6 +83,29 @@ upstream. Chosen per agent group: Lumen can stay on Claude while task agents use
 (Routine to Dispatcher to Computation and back), relay fidelity (the Dispatcher should pass results through unchanged), and
 the old `isRepeatLoop` guard in agent-route must be kept in the port.
 
+## 3c. Delegation is a stack of transient sessions
+
+As built in `lumen-nanoclaw`: `assign_task` creates a dedicated session for one work order (`parent_session_id` points
+at the assigner). Clarifying questions re-enter through reply routing, which returns to the exact session that asked.
+`report_completion(SUCCESS|FAILURE)` is the final message and closes that session; a FAILURE reaches the still-open parent,
+which may retry or backtrack. Guards: a repeat-loop check, a cap on consecutive messages between a pair of sessions, and
+prompt rules (three agents per chain, nothing invoked twice, stop after two failures of one class).
+
+**Confirmation loops.** Models are polite and confirm receipt of confirmations indefinitely. The fork absorbs the impulse
+with a no-op tool (`acknowledge_completion`; `report_completion` is the worker-side twin). Both send `noReply: true`.
+Redirecting the impulse works better than forbidding it. Today it is advisory: the flag is in the message, the loop guards
+catch what slips through, and nothing in the host makes a reply impossible. For the port:
+- the host drops, or delivers without waking, any send whose `in_reply_to` is a `noReply` row, so the loop cannot form;
+- a message to a closed session never wakes it;
+- keep the absorbing tools in every Pi and Claude tool set, and have the result say "nothing further is needed; end your turn";
+- a regression test with two scripted, polite mock agents that must stop within N messages (upstream ships a mock provider);
+- transcripts skip pure acknowledgments (`noReply` with no result) and keep completion reports, which carry results.
+
+**Direction (not built).** Make the host the stack machine: a ledger of frames (parent, depth, budget, deadline) in the
+database, depth and failure counts enforced in code, a silent frame popped on timeout with a structured failure to the
+parent, and carried-forward state as typed records with the original task copied verbatim by the host, never retold by a
+model. The model only chooses the next step. This is the Manager pattern applied to delegation.
+
 ## 4. Open questions
 
 - Hive UI versus the upstream dashboard skill for the per-deployment page (leaning: Hive UI, dashboard read-only).
