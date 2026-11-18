@@ -91,7 +91,7 @@ export function buildUserMessage({ turns, briefings, hint }) {
 
 export async function runBriefing(request, opts = {}) {
   const started = Date.now();
-  const vault = new Vault(opts.vaultRoot ?? process.env.VAULT_ROOT ?? "/vault");
+  const vault = opts.vault ?? new Vault(opts.vaultRoot ?? process.env.VAULT_ROOT ?? "/vault");
   const modelId = opts.model ?? process.env.BRIEFER_MODEL ?? "role/cheap-worker";
   const routerUrl = opts.routerUrl ?? process.env.ROUTER_URL ?? "http://prefixrouter:8787";
   const agentDir = fs.mkdtempSync(path.join(os.tmpdir(), "seeker-"));
@@ -100,7 +100,7 @@ export async function runBriefing(request, opts = {}) {
   }));
   const state = { toolCalls: 0, submits: 0, accepted: null };
   const qmdUrl = opts.qmdUrl ?? process.env.QMD_URL;
-  const searcher = qmdUrl
+  const searcher = opts.searcher ? opts.searcher : qmdUrl
     ? new QmdSearch({ url: qmdUrl, vault, collections: (process.env.QMD_COLLECTIONS ?? "vault").split(",") })
     : { stats: { qmd: 0, fallback: 0 }, async search(q, o) { this.stats.fallback++; return vault.search(q, { ...o, exclude: ["Journal/Transcripts/"] }).map((x) => ({ ...x, via: "scan" })); } };
   const context = `${Array.isArray(request.turns) ? request.turns.map((x) => x.text).join("\n") : request.turns ?? ""}\n${request.briefings ?? ""}`;

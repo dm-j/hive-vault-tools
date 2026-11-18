@@ -1,0 +1,86 @@
+#!/usr/bin/env node
+// The Vault Manager as a long-running agent-like tool: watch the Inbox, ingest each stable drop serially.
+// Deterministic shell (sweep, hash, move, commit) around one constrained LLM step (compile, in compile.mjs).
+// It is the ONLY component with write access to the vault. Designation (exactly one manager per logical vault) is
+// enforced by deployment (hive-infra checks the sentinel and the inventory), not by this process.
+import fs from "node:fs";
+import path from "node:path";
+import { initVault, ingestFile, sweepInbox, repairOrphans } from "./manager.mjs";
+// compile.mjs (Pi SDK) is imported lazily in main(), so the loop logic here needs no model dependencies.
+
+const defaultLog = (o) => console.log(JSON.stringify({ t: new Date().toISOString(), svc: "manager", ...o }));
+
+// One pass over the Inbox. Deps are injected so the behavior is testable without a model or a vault.
+export async function tick({ vaultRoot, gitDir, capturedWriters = [], precheck, sweep = sweepInbox, ingest, log = defaultLog }) {
+  if (precheck && !(await precheck())) { log({ tick: "skipped", reason: "model router unreachable; drops stay in the Inbox" }); return { skipped: true, results: [] }; }
+  const results = [];
+  for (const file of sweep(vaultRoot)) {
+    const r = await ingest(vaultRoot, file, { gitDir, capturedWriters }).catch((e) => ({ status: "error", error: String(e.message).slice(0, 160) }));
+    // metadata only: never log content or file names (names can be sensitive)
+    log({ ingest: r.status, dir: r.dir, pages: r.pages?.length, toolCalls: r.toolCalls, ms: r.ms, error: r.error });
+    results.push(r);
+  }
+  return { skipped: false, results };
+}
+
+export async function routerUp(url, fetchImpl = fetch, timeoutMs = 4000) {
+  try { await fetchImpl(url, { signal: AbortSignal.timeout(timeoutMs) }); return true; } catch { return false; }  // any HTTP answer means up
+}
+
+// Operator pause switch, kept OUTSIDE the synced vault (a Syncthing peer can never flip it): while `paused` exists in
+// the control directory the manager touches nothing in the vault, not even its skeleton. Removing it resumes.
+// Fail closed: a control directory that is configured but missing (a lost mount) means paused. No control directory
+// configured at all (development) means running.
+export function controlState(dir) {
+  if (dir === undefined || dir === null) return "running";
+  if (!fs.existsSync(dir)) return "paused";
+  return fs.existsSync(path.join(dir, "paused")) ? "paused" : "running";
+}
+
+// Returns step(): one iteration of the loop. Initialisation (skeleton, schema, git history) happens once, on the first
+// running step, never while paused.
+export function makeStepper({ control, init, repair, tickFn, log = defaultLog }) {
+  let state = null, initialised = false;
+  return async function step() {
+    const now = controlState(control);
+    if (now !== state) { log({ state: now }); state = now; }
+    if (now === "running") {
+      if (!initialised) { const c = init(); const fixed = repair(); initialised = true; log({ initialised: true, init_commit: c, repaired: fixed.length }); }
+      await tickFn();
+    }
+    return state;
+  };
+}
+
+export async function main(env = process.env) {
+  const vaultRoot = env.VAULT_ROOT ?? "/vault";
+  const gitDir = env.GIT_DIR ?? "/state/git";
+  const model = env.MANAGER_MODEL ?? "role/cheap-worker";
+  const routerUrl = env.ROUTER_URL ?? "http://prefixrouter:8787";
+  const intervalMs = Number(env.MANAGER_POLL_S ?? 10) * 1000;
+  const heartbeat = env.MANAGER_HEARTBEAT ?? "/tmp/manager.heartbeat";
+  const captured = (env.CAPTURED_WRITERS ?? "").split(",").filter(Boolean);
+  const log = defaultLog;
+
+  if (!fs.existsSync(vaultRoot)) { console.error(`vault not mounted at ${vaultRoot}`); process.exit(78); }
+  const { compileOriginal } = await import("./compile.mjs");
+  const ingest = (root, file, opts) => ingestFile(root, file, { ...opts, compile: (ctx) => compileOriginal({ ...ctx, model, routerUrl }) });
+  const step = makeStepper({
+    control: env.MANAGER_CONTROL, log,
+    init: () => initVault(vaultRoot, gitDir), repair: () => repairOrphans(vaultRoot),
+    tickFn: () => tick({ vaultRoot, gitDir, capturedWriters: captured, precheck: () => routerUp(routerUrl), ingest, log }),
+  });
+  log({ started: true, model, interval_s: intervalMs / 1000 });
+  let stopping = false;
+  const stop = () => { stopping = true; };
+  process.on("SIGTERM", stop); process.on("SIGINT", stop);
+  while (!stopping) {
+    let state = "error";
+    try { state = await step(); } catch (e) { log({ stepError: String(e.message).slice(0, 160) }); }
+    fs.writeFileSync(heartbeat, JSON.stringify({ t: Date.now(), state }));   // freshness = health; state = paused | running
+    await new Promise((r) => setTimeout(r, intervalMs));
+  }
+  log({ stopped: true });
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) main();
