@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { initVault, ingestFile, sweepInbox, repairOrphans } from "./manager.mjs";
+import { maintain } from "./maintenance.mjs";
 // compile.mjs (Pi SDK) is imported lazily in main(), so the loop logic here needs no model dependencies.
 
 const defaultLog = (o) => console.log(JSON.stringify({ t: new Date().toISOString(), svc: "manager", ...o }));
@@ -39,7 +40,8 @@ export function controlState(dir) {
 
 // Returns step(): one iteration of the loop. Initialisation (skeleton, schema, git history) happens once, on the first
 // running step, never while paused.
-export function makeStepper({ control, init, repair, tickFn, log = defaultLog }) {
+// `maintFn(write)` is routine maintenance (conflict detection). It runs in BOTH states; while paused it must not write.
+export function makeStepper({ control, init, repair, tickFn, maintFn, status = {}, log = defaultLog }) {
   let state = null, initialised = false;
   return async function step() {
     const now = controlState(control);
@@ -47,6 +49,10 @@ export function makeStepper({ control, init, repair, tickFn, log = defaultLog })
     if (now === "running") {
       if (!initialised) { const c = init(); const fixed = repair(); initialised = true; log({ initialised: true, init_commit: c, repaired: fixed.length }); }
       await tickFn();
+    }
+    if (maintFn) {
+      try { const m = maintFn(now === "running"); if (m) { status.conflicts = m.conflicts; if (m.added || m.closed) log({ maintenance: "conflicts", open: m.conflicts, flagged: m.added, resolved: m.closed }); } }
+      catch (e) { log({ maintenanceError: String(e.message).slice(0, 120) }); }
     }
     return state;
   };
@@ -65,8 +71,12 @@ export async function main(env = process.env) {
   if (!fs.existsSync(vaultRoot)) { console.error(`vault not mounted at ${vaultRoot}`); process.exit(78); }
   const { compileOriginal } = await import("./compile.mjs");
   const ingest = (root, file, opts) => ingestFile(root, file, { ...opts, compile: (ctx) => compileOriginal({ ...ctx, model, routerUrl }) });
+  const status = { conflicts: 0 };
+  const maintEveryMs = Number(env.MANAGER_MAINT_S ?? 300) * 1000;
+  let lastMaint = 0;
   const step = makeStepper({
-    control: env.MANAGER_CONTROL, log,
+    control: env.MANAGER_CONTROL, log, status,
+    maintFn: (write) => { if (Date.now() - lastMaint < maintEveryMs) return null; lastMaint = Date.now(); return maintain({ vaultRoot, gitDir, write }); },
     init: () => initVault(vaultRoot, gitDir), repair: () => repairOrphans(vaultRoot),
     tickFn: () => tick({ vaultRoot, gitDir, capturedWriters: captured, precheck: () => routerUp(routerUrl), ingest, log }),
   });
@@ -77,7 +87,7 @@ export async function main(env = process.env) {
   while (!stopping) {
     let state = "error";
     try { state = await step(); } catch (e) { log({ stepError: String(e.message).slice(0, 160) }); }
-    fs.writeFileSync(heartbeat, JSON.stringify({ t: Date.now(), state }));   // freshness = health; state = paused | running
+    fs.writeFileSync(heartbeat, JSON.stringify({ t: Date.now(), state, conflicts: status.conflicts }));   // freshness = health
     await new Promise((r) => setTimeout(r, intervalMs));
   }
   log({ stopped: true });

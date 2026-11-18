@@ -75,7 +75,7 @@ export class Vault {
       if (e.isSymbolicLink()) continue;
       const p = path.join(dir, e.name);
       if (e.isDirectory()) { if (!SKIP_DIRS.has(e.name)) yield* this.walk(p); }
-      else if (e.isFile() && e.name.endsWith(".md")) {
+      else if (e.isFile() && e.name.endsWith(".md") && !/\.sync-conflict-\d{8}-\d{6}-[A-Z0-9]{7}/.test(e.name)) {   // conflict copies are not notes
         if (fs.statSync(p).size <= MAX_FILE_BYTES) yield p;
       }
     }

@@ -130,6 +130,17 @@ apply: atomic writes, sidecar `compiled_into`, log.md, rebuild Knowledge/index.m
 - **Pause switch.** A `paused` file in a control directory that is mounted from outside the vault. While present the
   manager touches nothing, not even its skeleton. A missing control mount also means paused.
 
+### Routine maintenance (conflicts)
+Policy (operator, 2026-11-18): leave the synced folder alone, accept the occasional Syncthing conflict, detect and flag
+it. The Manager runs a deterministic maintenance pass every few minutes (`MANAGER_MAINT_S`, default 300):
+- finds `name.sync-conflict-DATE-TIME-DEVICE.ext` files (ignoring `.obsidian`, `.stversions`, `.stfolder`);
+- writes one question per conflict to `Registry/Questions/` saying which file, which other version, when and from which
+  device, and what to do; flagging is idempotent;
+- **never resolves a conflict and never reads or changes the conflict copy**; which version wins is a human decision;
+- closes the question (`status: resolved`) once the other version is gone;
+- while **paused it only counts** conflicts (reported in the heartbeat) and writes nothing.
+Conflict copies are kept out of the notes index, search, the qmd index and the ingest queue.
+
 ## Operating them
 - **Deployed by** `hive-infra` (`hive_vault_services`): per deployment, one compose project with `search`, `seeker`
   and `manager` services, each opt-in. See `hive-infra/docs/deployment-standard.md` for the register and `verify`
@@ -157,5 +168,5 @@ to entity pages), transcript sealing and digest rollups, the image extractor.
   verifier is the obvious next safeguard.
 - The novelty check is a heuristic (word-sequence overlap).
 - Non-text originals are kept and queued; extraction (PDF text, `role/vision` for images) is designed, not built.
-- Daily jobs (sealing, digests, entity scan, lint) are not built; the Manager only ingests.
+- Daily jobs (sealing, digests, entity scan, lint) are not built; the Manager ingests and flags sync conflicts.
 - The Seeker's briefing format is configurable per request but its defaults are our best reading of the target format.

@@ -11,7 +11,7 @@ import { startGateway } from "../embed/start.mjs";
 
 const log = (o) => console.log(JSON.stringify({ t: new Date().toISOString(), svc: "search", ...o }));
 
-export const DEFAULT_IGNORE = ["Journal/Transcripts/**", "00-Inbox/**", ".obsidian/**", "Knowledge/_Archive/**", "**/original.*"];
+export const DEFAULT_IGNORE = ["Journal/Transcripts/**", "00-Inbox/**", ".obsidian/**", "Knowledge/_Archive/**", "**/original.*", "**/*.sync-conflict-*"];
 
 // qmd's index.yml: one collection covering the whole vault, with the noise ignored.
 export function renderQmdConfig({ vaultRoot, spaceId, gatewayPort, ignore = DEFAULT_IGNORE, collection = "vault" }) {

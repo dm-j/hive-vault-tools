@@ -7,6 +7,7 @@ import { Stage } from "./stage.mjs";
 import { patchMeta, renderFrontmatter, writeAtomic } from "./fm.mjs";
 import { ensureRepo, commitAll } from "./git.mjs";
 import { writeIndex } from "./index.mjs";
+import { isConflictName } from "./maintenance.mjs";
 
 const here = path.dirname(new URL(import.meta.url).pathname);
 const iso = (d) => d.toISOString().replace(/\.\d+Z$/, "Z");
@@ -87,7 +88,7 @@ export function sweepInbox(vaultRoot) {
     if (!fs.statSync(d).isDirectory()) continue;
     for (const f of fs.readdirSync(d).sort()) {
       const p = path.join(d, f);
-      if (f.startsWith(".") || /\.(tmp|part)$/i.test(f) || f.includes("~syncthing~")) continue;
+      if (f.startsWith(".") || /\.(tmp|part)$/i.test(f) || f.includes("~syncthing~") || isConflictName(f)) continue;   // conflict copies are flagged, never ingested
       if (fs.statSync(p).isFile() && isStable(p)) out.push(p);
     }
   }
