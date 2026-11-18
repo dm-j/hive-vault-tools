@@ -38,6 +38,14 @@ sessions, vault transcript export, host shims or MCP shims. All of it is new her
 | **Projected sessions** | `registerWakeContext` fits the briefing but not the timing | **GAP 4: budget mismatch.** The briefer takes 20 to 90 s, wake context allows 1.5 s and then delivers late, so the briefing would trail by a turn. And the anchored N to 2N tail needs control of the prompt prefix, which append-only context rows do not give. For a **Pi provider this is not a core patch**: Pi builds its context fresh each wake, so the provider assembles system prompt, briefing, tail and message, and sets the cache key header on its own requests. For the Claude provider it needs a "hold the wake for context, with a deadline" mode and a no-resume option |
 | **Cache probe** | PrefixRouter `/cache-status` | none; provider-side |
 
+## Status of the port (branch `hive` of hive-nanoclaw, from upstream main 341b9927)
+
+Shims and grants are ported (not yet committed or released at the time of writing). Findings that differ from the inventory above:
+- `registerMigration` already exists as a public module seam, so the grants table needs no core edit; grants live in the central DB, which also gives `ncl shims` approval-gated grant and revoke for free.
+- Shim calls do **not** use the `ncl` bridge: with `cli_scope: disabled` the host rejects every `cli_request`, which would stop a locked-down task agent using its own granted tools. A dedicated `shim_exec` delivery action answers with a system message the container finds with the existing request-id lookup. No mailbox change.
+- GAP 1 is closed by `src/spawn-prepare.ts` (one new file, one line in `spawnContainer`). One import line in the container's tool barrel. These are the only core edits.
+- Documented in the fork at `docs/shims.md`.
+
 ## Real size of the patch series
 
 Four generic hooks, each small and arguably upstreamable: (1) spawn-time file contribution, (2) post-route observation or a
