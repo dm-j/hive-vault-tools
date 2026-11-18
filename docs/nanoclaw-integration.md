@@ -138,10 +138,28 @@ Decision, in order: (1) projected input over `cliffTokens x margin`: cut to fit;
 the TTL by the fallback guess: reset to N; (3) otherwise warm: keep growing, up to 2N. Log the decision and its reason,
 metadata only.
 
-What PrefixRouter needs so the assembler holds no model knowledge: `/cache-status` also returning `ageMs` (since the last
-send for this session and model), `ttlMs`, and the last request's input token count for the session when it is known (the
-router already keeps a context breakdown), plus a per-rule `priceCliffTokens` and `cliffMargin` from its config. The
-assembler reads one response and applies the rule above; nothing in NanoClaw hardcodes TTLs or prices. Not built.
+**Design (2026-11-18): the probe takes the plan.** The assembler asks the router about the request it intends to send, and the
+router, which already knows the model's cache behaviour and price shape, answers with a decision. The assembler holds no model knowledge.
+
+Request: `POST /cache-status` with `x-session-id`, body `{model, plan: {units}}`, where `units` is the planned input size in
+the router's existing breakdown units (bytes / 4; the assembler can count them with the same function). Later, optionally,
+`plan.prefix`: cumulative hashes at block boundaries of the planned prompt, so the router can compare them with the last request it
+sent for the session and measure the prefix that would really hit the cache (this also validates the anchored N-to-2N growth).
+
+Response, keeping `cache` truthful (live or expired, as today) and adding the decision beside it:
+`{model, cache, probe, ageMs, ttlMs, plan: {estTokens, cliffTokens, advice, reason, maxUnits}}`, with `advice` one of `ok` or `cut`,
+`reason` one of `cold`, `over-cliff`, `cold-over-cliff`, and `maxUnits` the size to cut to. A warm request that would cross the cliff
+is `cache: live, advice: cut, reason: over-cliff`; saying "expired" there would be a lie, and callers that only read `cache` keep
+working. Callers choose how to cut (the tail, then the briefing); the router only says how much.
+
+How the router decides, all from its own config and records: `estTokens` = planned units times the measured tokens-per-unit ratio
+for this model (from usage.db; a default and a safety margin until there is data); `cliffTokens` and `cliffMargin` per rule or
+endpoint (`priceCliffTokens`, default off); `ttlMs` and `probe` as today. `advice: cut` when estTokens would exceed
+cliffTokens x margin (any cache state), or when the cache is cold and the model's cold fill is dear (a per-rule `coldCutUnits`, so a
+cheap-cached model such as DeepSeek can say "cut to N when cold" and Haiku "cut when cold and over the cliff").
+
+Nothing here is built. Decisions still open: size-only first and prefix hashes later (recommended), and whether `coldCutUnits` is
+config or derived from the per-model price ratio in the ledger.
 
 ## 4. Open questions
 
