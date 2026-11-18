@@ -84,3 +84,16 @@ test("fixture vault: every wikilink resolves (fixtures stay consistent)", async 
   }
   assert.deepEqual(bad, []);
 });
+
+test("overlay: staged pages resolve, replace disk content, and can be cleared", () => {
+  const d = fixture();
+  const v = new Vault(d);
+  assert.equal(v.checkLink("[[New Page]]").ok, false);
+  v.setOverlay("Knowledge/Topics/New Page.md", "---\nid: n1\n---\nStaged fact. ^s1\n");
+  assert.equal(v.checkLink("[[New Page#^s1]]").ok, true);
+  v.setOverlay("Knowledge/Entities/People/Dr Sarah Chen.md", "---\nid: ent-1\ntitle: Dr Sarah Chen\n---\nReplaced. ^c1\n");
+  assert.equal(v.readLink("[[Dr Sarah Chen#^c1]]").text, "Replaced.");
+  assert.equal(fs.readFileSync(path.join(d, "Knowledge/Entities/People/Dr Sarah Chen.md"), "utf8").includes("Consultant"), true); // disk untouched
+  v.clearOverlay();
+  assert.equal(v.checkLink("[[New Page]]").ok, false);
+});

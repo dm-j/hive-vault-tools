@@ -1,0 +1,94 @@
+// Orchestrates one ingest: register original -> commit -> compile (staged) -> validate -> apply -> commit.
+import fs from "node:fs";
+import path from "node:path";
+import { Vault } from "../vault.mjs";
+import { registerOriginal, isStable, repairOrphans } from "./ingest.mjs";
+import { Stage } from "./stage.mjs";
+import { patchMeta, renderFrontmatter, writeAtomic } from "./fm.mjs";
+import { ensureRepo, commitAll } from "./git.mjs";
+
+const here = path.dirname(new URL(import.meta.url).pathname);
+const iso = (d) => d.toISOString().replace(/\.\d+Z$/, "Z");
+
+export function initVault(vaultRoot, gitDir) {
+  for (const d of ["00-Inbox", "Journal/Transcripts", "Journal/Digests/Daily", "Originals", "Knowledge/Entities", "Knowledge/Topics", "Knowledge/Projects", "Registry/Questions"]) fs.mkdirSync(path.join(vaultRoot, d), { recursive: true });
+  const put = (rel, text) => { const a = path.join(vaultRoot, rel); if (!fs.existsSync(a)) writeAtomic(a, text); };
+  put("Knowledge/SCHEMA.md", fs.readFileSync(path.join(here, "../../templates/SCHEMA.md"), "utf8"));
+  put("Knowledge/index.md", renderFrontmatter({ id: "idx-root", kind: "topic", title: "index", status: "active", sources: ["init"] }) + "# Index\n\nCatalogue of compiled knowledge (maintained by the Vault Manager).\n");
+  put("Knowledge/log.md", "# Log\n\nAppend-only record of ingests and changes (maintained by code).\n\n");
+  ensureRepo(vaultRoot, gitDir);
+  return commitAll(vaultRoot, gitDir, "init vault");
+}
+
+export function appendLog(vaultRoot, line) {
+  const abs = path.join(vaultRoot, "Knowledge/log.md");
+  fs.appendFileSync(abs, line + "\n");
+}
+
+function writeQuestion(vaultRoot, h8, dir, now, reason, questions = []) {
+  const rel = `Registry/Questions/${h8}.md`;
+  const body = `# Question for review: ${h8}\n\nSource: [[${dir}/meta]]\n\n${reason}\n\n${questions.map((q) => `- ${q}`).join("\n")}\n`;
+  writeAtomic(path.join(vaultRoot, rel), renderFrontmatter({ id: `q-${h8}`, kind: "question", status: "open", created: iso(now), source: dir }) + body);
+  return rel;
+}
+
+export async function ingestFile(vaultRoot, inboxAbs, { gitDir, compile, now = new Date(), capturedWriters = [] }) {
+  const root = fs.realpathSync(vaultRoot);
+  const started = Date.now();
+  const reg = registerOriginal(root, inboxAbs, { now, capturedWriters });
+  if (reg.status === "duplicate") {
+    const c = commitAll(root, gitDir, `duplicate ${reg.h8}: provenance added`);
+    return { status: "duplicate", dir: reg.dir, commit: c, ms: Date.now() - started };
+  }
+  commitAll(root, gitDir, `original ${reg.h8} ingested`);
+  const metaAbs = path.join(root, reg.dir, "meta.md");
+  if (!reg.isText) {
+    const q = writeQuestion(root, reg.h8, reg.dir, now, "This file type cannot be read yet (no text extraction). The original is kept; compile it once extraction is available.");
+    patchMeta(metaAbs, { compile_status: "needs-extraction" });
+    const c = commitAll(root, gitDir, `original ${reg.h8}: needs extraction`);
+    return { status: "needs-extraction", dir: reg.dir, question: q, commit: c, ms: Date.now() - started };
+  }
+
+  const vault = new Vault(root);
+  const meta = vault.readLink(`[[${reg.dir}/meta]]`);
+  const stage = new Stage(vault, { sourceDir: reg.dir, sourceId: reg.id, today: iso(now).slice(0, 10) });
+  const schemaPath = path.join(root, "Knowledge/SCHEMA.md");
+  const schemaText = fs.existsSync(schemaPath) ? fs.readFileSync(schemaPath, "utf8") : fs.readFileSync(path.join(here, "../../templates/SCHEMA.md"), "utf8");
+  let res;
+  try { res = await compile({ vault, stage, sourceDir: reg.dir, schemaText }); }
+  catch (e) { res = { ok: false, lastError: `compile crashed: ${e.message}` }; }
+
+  if (!res.ok) {
+    stage.discard();
+    const q = writeQuestion(root, reg.h8, reg.dir, now, `Automatic compile did not produce an acceptable change set. Last error: ${String(res.lastError ?? "none").slice(0, 600)}`);
+    patchMeta(metaAbs, { compile_status: "failed" });
+    appendLog(root, `- ${iso(now)} compile-failed ${reg.h8}`);
+    const c = commitAll(root, gitDir, `compile ${reg.h8}: failed, queued for review`);
+    return { status: "compile-failed", dir: reg.dir, question: q, commit: c, toolCalls: res.toolCalls, ms: Date.now() - started };
+  }
+  const written = stage.apply();
+  patchMeta(metaAbs, { compile_status: written.length ? "done" : "skipped", compiled_at: iso(now), compiled_into: written, compile_note: res.noKnowledgeReason });
+  const names = written.map((r) => `[[${path.basename(r, ".md")}]]`).join(", ");
+  appendLog(root, `- ${iso(now)} ingest ${reg.h8} -> ${written.length ? names : "(no knowledge: " + res.noKnowledgeReason + ")"}`);
+  let q = null;
+  if (res.questions?.length) q = writeQuestion(root, reg.h8, reg.dir, now, "Raised by the compile step:", res.questions);
+  const c = commitAll(root, gitDir, `compile ${reg.h8}: ${written.length} page(s)`);
+  return { status: written.length ? "compiled" : "skipped", dir: reg.dir, pages: written, question: q, commit: c, toolCalls: res.toolCalls, submits: res.submits, ms: Date.now() - started };
+}
+
+export function sweepInbox(vaultRoot) {
+  const out = [];
+  const inbox = path.join(vaultRoot, "00-Inbox");
+  if (!fs.existsSync(inbox)) return out;
+  for (const w of fs.readdirSync(inbox)) {
+    const d = path.join(inbox, w);
+    if (!fs.statSync(d).isDirectory()) continue;
+    for (const f of fs.readdirSync(d).sort()) {
+      const p = path.join(d, f);
+      if (f.startsWith(".") || /\.(tmp|part)$/i.test(f) || f.includes("~syncthing~")) continue;
+      if (fs.statSync(p).isFile() && isStable(p)) out.push(p);
+    }
+  }
+  return out;
+}
+export { repairOrphans };

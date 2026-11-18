@@ -1,0 +1,91 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import crypto from "node:crypto";
+import { registerOriginal, addBlockIds, slugify, repairOrphans } from "../src/manager/ingest.mjs";
+import { splitDoc } from "../src/manager/fm.mjs";
+import { commitAll, headFiles } from "../src/manager/git.mjs";
+import { Vault } from "../src/vault.mjs";
+
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "mgr-"));
+function inbox(root, writer, name, content) {
+  const p = path.join(root, "00-Inbox", writer, name);
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  fs.writeFileSync(p, content);
+  return p;
+}
+
+test("slug and block ids", () => {
+  assert.equal(slugify("Meeting Notes — 2026-11-17.md"), "meeting-notes-2026-11-17");
+  const r = addBlockIds("# Title\n\nPara one\nstill one\n\n- a\n- b\n\n---\n");
+  assert.match(r.text, /still one \^p1/);
+  assert.match(r.text, /- b \^p2/);
+  assert.equal(r.blocks, 2);
+  assert.doesNotMatch(r.text, /# Title \^/);
+});
+
+test("ingest: moves to Originals, byte-identical, sidecar with block ids and provenance", () => {
+  const root = tmp();
+  const content = "---\ntitle: Hello\nderived_from: [x]\n---\nFirst para.\n\nSecond para.\n";
+  const p = inbox(root, "eager-deer-12", "Meeting.md", content);
+  const r = registerOriginal(root, p, { now: new Date("2026-11-17T18:02:11Z") });
+  assert.equal(r.status, "ingested");
+  assert.equal(fs.existsSync(p), false);
+  const hex = crypto.createHash("sha256").update(content).digest("hex");
+  assert.equal(r.dir, `Originals/2026/11/${hex.slice(0, 8)}-meeting`);
+  assert.equal(fs.readFileSync(path.join(root, r.dir, "original.md"), "utf8"), content);
+  const { data, body } = splitDoc(fs.readFileSync(path.join(root, r.dir, "meta.md"), "utf8"));
+  assert.equal(data.id, `sha256:${hex}`);
+  assert.equal(data.source_kind, "agent-report");
+  assert.equal(data.compile_status, "pending");
+  assert.match(data.provenance[0], /^writer=eager-deer-12 submission=Meeting received=2026-11-17T18:02:11Z$/);
+  assert.deepEqual(JSON.parse(data.agent_meta), { title: "Hello", derived_from: ["x"] });
+  assert.match(body, /First para\. \^p1/);
+  assert.match(body, /Second para\. \^p2/);
+  // the sidecar is a citable note
+  const v = new Vault(root);
+  assert.equal(v.readLink(`[[${r.dir}/meta#^p2]]`).text, "Second para.");
+});
+
+test("ingest: duplicates add provenance and drop the file; refuses non-inbox and temp files", () => {
+  const root = tmp();
+  const a = registerOriginal(root, inbox(root, "w1", "a.md", "same\n"), { now: new Date("2026-11-17T10:00:00Z") });
+  const b = registerOriginal(root, inbox(root, "w2", "b.md", "same\n"), { now: new Date("2026-11-17T11:00:00Z") });
+  assert.equal(b.status, "duplicate");
+  assert.equal(b.dir, a.dir);
+  assert.equal(splitDoc(fs.readFileSync(path.join(root, a.dir, "meta.md"), "utf8")).data.provenance.length, 2);
+  assert.throws(() => registerOriginal(root, path.join(root, "Knowledge", "x.md")), /not an inbox drop/);
+  assert.throws(() => registerOriginal(root, inbox(root, "w1", ".syncthing.x.tmp", "x")), /incomplete or hidden/);
+});
+
+test("ingest: non-text original is kept and flagged for extraction", () => {
+  const root = tmp();
+  const p = path.join(root, "00-Inbox", "w", "scan.pdf");
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  fs.writeFileSync(p, Buffer.from([0x25, 0x50, 0x44, 0x46, 0xff, 0xfe]));
+  const r = registerOriginal(root, p);
+  assert.equal(r.isText, false);
+  const { data } = splitDoc(fs.readFileSync(path.join(root, r.dir, "meta.md"), "utf8"));
+  assert.equal(data.compile_status, "needs-extraction");
+  assert.equal(fs.readFileSync(path.join(root, r.dir, "original.pdf")).length, 6);
+});
+
+test("crash recovery: original placed but sidecar missing is rebuilt", () => {
+  const root = tmp();
+  const r = registerOriginal(root, inbox(root, "w", "c.md", "text\n"));
+  fs.unlinkSync(path.join(root, r.dir, "meta.md"));
+  assert.deepEqual(repairOrphans(root), [r.dir]);
+  assert.equal(fs.existsSync(path.join(root, r.dir, "meta.md")), true);
+});
+
+test("git history lives outside the vault", () => {
+  const root = tmp(), gd = tmp();
+  registerOriginal(root, inbox(root, "w", "d.md", "x\n"));
+  const c = commitAll(root, gd, "ingest d");
+  assert.match(c, /^[0-9a-f]+$/);
+  assert.equal(fs.existsSync(path.join(root, ".git")), false);
+  assert.ok(headFiles(root, gd).some((f) => f.endsWith("meta.md")));
+  assert.equal(commitAll(root, gd, "again"), null);
+});

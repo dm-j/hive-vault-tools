@@ -5,12 +5,12 @@ import path from "node:path";
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { Vault } from "../vault.mjs";
-import { validateBriefing, renderBriefing, LIMITS } from "./validate.mjs";
+import { validateBriefing, renderBriefing } from "./validate.mjs";
 
 const text = (t) => ({ content: [{ type: "text", text: t }], details: {} });
 const here = path.dirname(new URL(import.meta.url).pathname);
 
-export function seekerTools({ vault, context, state, maxToolCalls, maxSubmits }) {
+export function seekerTools({ vault, context, format, state, maxToolCalls, maxSubmits }) {
   return (pi) => {
     const guardBudget = () => {
       if (++state.toolCalls > maxToolCalls) throw new Error("tool-call budget exhausted: call submit_briefing now with what you have");
@@ -18,7 +18,7 @@ export function seekerTools({ vault, context, state, maxToolCalls, maxSubmits })
     pi.registerTool({
       name: "search_vault",
       label: "Search vault",
-      description: "Search the vault's notes. Returns matching notes with snippet lines; block ids (^id) are shown where present so you can cite them.",
+      description: "Search the vault's notes (knowledge pages, digests, originals' sidecars; raw transcripts are not searched). Returns matching notes with snippet lines; block ids (^id) are shown where present so you can cite them.",
       parameters: Type.Object({
         query: Type.String({ description: "words or names to look for" }),
         limit: Type.Optional(Type.Number({ description: "max results (default 8)" })),
@@ -26,9 +26,9 @@ export function seekerTools({ vault, context, state, maxToolCalls, maxSubmits })
       }),
       async execute(_id, p) {
         guardBudget();
-        const r = vault.search(p.query, { limit: Math.min(p.limit ?? 8, 15), includeArchived: !!p.include_archived });
+        const r = vault.search(p.query, { limit: Math.min(p.limit ?? 8, 15), includeArchived: !!p.include_archived, exclude: ["Journal/Transcripts/"] });
         if (!r.length) return text("(no matches)");
-        return text(r.map((x) => `${x.path}  [${x.status}]  score ${x.score}\n${x.snippets.map((s) => "  | " + s).join("\n")}`).join("\n\n"));
+        return text(r.map((x) => `${x.path}  [${x.status}${x.lastVerified ? ", verified " + x.lastVerified : ""}]  score ${x.score}\n${x.snippets.map((s) => "  | " + s).join("\n")}`).join("\n\n"));
       },
     });
     pi.registerTool({
@@ -61,13 +61,14 @@ export function seekerTools({ vault, context, state, maxToolCalls, maxSubmits })
       label: "Submit briefing",
       description: "Submit the finished briefing. It is checked mechanically (citations must resolve, every sentence cited, length limits, novelty). If rejected, you get the errors: fix them and submit again. Omit all sections if the vault has nothing new.",
       parameters: Type.Object({
-        primary: Type.Optional(Type.Object({ topic: Type.String(), paragraph: Type.String() })),
-        secondary: Type.Optional(Type.Object({ topic: Type.String(), bullets: Type.Array(Type.String()) })),
-        tertiary: Type.Optional(Type.Object({ topic: Type.String(), bullet: Type.String() })),
+        primary: Type.Optional(Type.Object({ paragraph: Type.String() })),
+        secondary: Type.Optional(Type.Object({ bullets: Type.Array(Type.String()) })),
+        tertiary: Type.Optional(Type.Object({ bullet: Type.String() })),
+        see_also: Type.Optional(Type.Array(Type.String({ description: "extra wikilinks worth following, not already cited" }))),
       }),
       async execute(_id, p) {
         if (++state.submits > maxSubmits) throw new Error("too many rejected submissions");
-        const v = validateBriefing(p, { vault, context });
+        const v = validateBriefing(p, { vault, context, format });
         if (!v.ok) throw new Error("REJECTED:\n- " + v.errors.join("\n- "));
         state.accepted = p;
         return text("Accepted. You are done; reply with one word.");
@@ -89,7 +90,7 @@ export function buildUserMessage({ turns, briefings, hint }) {
 export async function runBriefing(request, opts = {}) {
   const started = Date.now();
   const vault = new Vault(opts.vaultRoot ?? process.env.VAULT_ROOT ?? "/vault");
-  const modelId = opts.model ?? process.env.BRIEFER_MODEL ?? "role/medium-worker";
+  const modelId = opts.model ?? process.env.BRIEFER_MODEL ?? "role/cheap-worker";
   const routerUrl = opts.routerUrl ?? process.env.ROUTER_URL ?? "http://prefixrouter:8787";
   const agentDir = fs.mkdtempSync(path.join(os.tmpdir(), "seeker-"));
   fs.writeFileSync(path.join(agentDir, "models.json"), JSON.stringify({
@@ -103,10 +104,12 @@ export async function runBriefing(request, opts = {}) {
   const model = modelRuntime.getModel("router", modelId);
   if (!model) throw new Error(`model ${modelId} not configured`);
 
-  const systemPrompt = fs.readFileSync(path.join(here, "../../prompts/briefer.md"), "utf8");
+  const systemPrompt = fs.readFileSync(path.join(here, "../../prompts/briefer.md"), "utf8")
+    .replaceAll("{{secondaryBullets}}", String(request.format?.secondaryBullets ?? 5))
+    .replaceAll("{{primaryWords}}", String(request.format?.primaryWords ?? 120));
   const loader = new DefaultResourceLoader({
     cwd: "/tmp", agentDir,
-    extensionFactories: [seekerTools({ vault, context, state, maxToolCalls: opts.maxToolCalls ?? 24, maxSubmits: opts.maxSubmits ?? 4 })],
+    extensionFactories: [seekerTools({ vault, context, format: request.format ?? {}, state, maxToolCalls: opts.maxToolCalls ?? 24, maxSubmits: opts.maxSubmits ?? 4 })],
     noContextFiles: true,
     systemPromptOverride: () => systemPrompt,
     appendSystemPromptOverride: () => [],
@@ -131,5 +134,5 @@ export async function runBriefing(request, opts = {}) {
   // metadata only: never log content (see vault-conventions section 10)
   const meta = { ok: !!state.accepted, toolCalls: state.toolCalls, submits: state.submits, ms: Date.now() - started, model: modelId };
   if (!state.accepted) return { ...meta, error: "no accepted briefing", lastRejection };
-  return { ...meta, structured: state.accepted, markdown: renderBriefing(state.accepted), limits: LIMITS };
+  return { ...meta, structured: state.accepted, markdown: renderBriefing(state.accepted) };
 }

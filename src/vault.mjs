@@ -50,7 +50,12 @@ export class Vault {
   constructor(root) {
     this.root = fs.realpathSync(root);
     this._index = null;
+    this.overlay = new Map(); // rel -> staged text (pages not yet on disk, or replacing disk content)
   }
+
+  setOverlay(rel, text) { this.overlay.set(rel, text); this._index = null; }
+  clearOverlay() { this.overlay.clear(); this._index = null; }
+  readText(note) { return this.overlay.has(note.rel) ? this.overlay.get(note.rel) : fs.readFileSync(note.abs, "utf8"); }
 
   // Resolve a vault-relative path; refuse escapes and symlinks.
   safePath(rel) {
@@ -82,9 +87,12 @@ export class Vault {
     if (this._index && !force) return this._index;
     const notes = [], byName = new Map(), byId = new Map(), byPath = new Map();
     const add = (map, k, v) => { k = norm(k); if (!map.has(k)) map.set(k, []); map.get(k).push(v); };
-    for (const abs of this.walk()) {
-      const rel = this.rel(abs);
-      const text = fs.readFileSync(abs, "utf8");
+    const entries = [];
+    const seen = new Set();
+    for (const abs of this.walk()) { const rel = this.rel(abs); seen.add(rel); entries.push({ rel, abs }); }
+    for (const rel of this.overlay.keys()) if (!seen.has(rel)) entries.push({ rel, abs: path.join(this.root, rel) });
+    for (const { rel, abs } of entries) {
+      const text = this.overlay.has(rel) ? this.overlay.get(rel) : fs.readFileSync(abs, "utf8");
       const fm = parseFrontmatter(text);
       const n = { rel, abs, fm: fm.data, title: fm.data.title || path.basename(rel, ".md") };
       notes.push(n);
@@ -147,7 +155,7 @@ export class Vault {
     if (!p) return { ok: false, error: `not a wikilink: ${raw}` };
     const r = this.resolveTarget(p.target);
     if (!r.ok) return r;
-    const text = fs.readFileSync(r.note.abs, "utf8");
+    const text = this.readText(r.note);
     const { body } = parseFrontmatter(text);
     const lines = body.split(/\r?\n/);
     let out, kind = "note";
@@ -182,7 +190,7 @@ export class Vault {
     const out = [];
     for (const n of this.index().notes) {
       if (n === r.note) continue;
-      const text = fs.readFileSync(n.abs, "utf8");
+      const text = this.readText(n);
       for (const l of findWikilinks(text)) {
         const p = parseWikilink(l);
         if (p && (names.has(norm(p.target)) || norm(p.target) === norm(r.note.rel))) { out.push(n.rel); break; }
@@ -192,7 +200,7 @@ export class Vault {
     return { ok: true, note: r.note.rel, backlinks: out };
   }
 
-  search(query, { limit = 8, includeArchived = false, snippetLines = 3 } = {}) {
+  search(query, { limit = 8, includeArchived = false, snippetLines = 3, exclude = [] } = {}) {
     const terms = query.toLowerCase().split(/[^\p{L}\p{N}_-]+/u).filter((t) => t.length > 1);
     if (!terms.length) return [];
     const results = [];
@@ -200,7 +208,8 @@ export class Vault {
       const st = n.fm.status;
       if (!includeArchived && st && st !== "active") continue;
       if (n.rel.startsWith("00-Inbox/")) continue; // unfiled drops are not knowledge
-      const text = fs.readFileSync(n.abs, "utf8");
+      if (exclude.some((x) => n.rel.startsWith(x))) continue;
+      const text = this.readText(n);
       const { body } = parseFrontmatter(text);
       const lines = body.split(/\r?\n/);
       const head = (n.title + " " + [].concat(n.fm.aliases ?? []).join(" ")).toLowerCase();
@@ -216,7 +225,7 @@ export class Vault {
       if (!score) continue;
       hit.sort((a, b) => b.s - a.s);
       const snippets = hit.slice(0, snippetLines).sort((a, b) => a.i - b.i).map((h) => lines[h.i].slice(0, 300));
-      results.push({ path: n.rel, title: n.title, status: st ?? "active", score, snippets });
+      results.push({ path: n.rel, title: n.title, status: st ?? "active", lastVerified: n.fm.last_verified, score, snippets });
     }
     return results.sort((a, b) => b.score - a.score).slice(0, limit);
   }

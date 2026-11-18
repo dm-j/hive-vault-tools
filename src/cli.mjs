@@ -3,6 +3,9 @@
 //   VAULT_ROOT=/vault node src/cli.mjs brief  < request.json   (request: {turns, briefings, hint})
 //   VAULT_ROOT=/vault node src/cli.mjs read '[[Note#^block]]'
 //   VAULT_ROOT=/vault node src/cli.mjs search "words"
+//   VAULT_ROOT=/vault GIT_DIR=/state/git node src/cli.mjs init
+//   VAULT_ROOT=/vault GIT_DIR=/state/git node src/cli.mjs ingest /vault/00-Inbox/<writer>/<file>
+//   VAULT_ROOT=/vault GIT_DIR=/state/git node src/cli.mjs sweep   (ingest every stable Inbox file, one at a time)
 import fs from "node:fs";
 import { Vault } from "./vault.mjs";
 
@@ -21,7 +24,29 @@ if (cmd === "read") {
   process.stderr.write(JSON.stringify({ ok: r.ok, toolCalls: r.toolCalls, submits: r.submits, ms: r.ms, model: r.model }) + "\n");
   out(r);
   process.exit(r.ok ? 0 : 2);
+} else if (cmd === "init" || cmd === "ingest" || cmd === "sweep") {
+  const { initVault, ingestFile, sweepInbox, repairOrphans } = await import("./manager/manager.mjs");
+  const { compileOriginal } = await import("./manager/compile.mjs");
+  const gitDir = process.env.GIT_DIR ?? "/state/git";
+  const model = process.env.MANAGER_MODEL ?? "role/cheap-worker";
+  const routerUrl = process.env.ROUTER_URL ?? "http://prefixrouter:8787";
+  const captured = (process.env.CAPTURED_WRITERS ?? "").split(",").filter(Boolean);
+  if (cmd === "init") { out({ commit: initVault(root, gitDir) }); process.exit(0); }
+  const files = cmd === "ingest" ? [args[0]] : sweepInbox(root);
+  const results = [];
+  repairOrphans(root);
+  for (const f of files) {
+    const r = await ingestFile(root, f, {
+      gitDir, capturedWriters: captured,
+      compile: (ctx) => compileOriginal({ ...ctx, model, routerUrl }),
+    }).catch((e) => ({ status: "error", error: e.message }));
+    // metadata only: never log content
+    process.stderr.write(JSON.stringify({ status: r.status, dir: r.dir, pages: r.pages?.length, toolCalls: r.toolCalls, ms: r.ms }) + "\n");
+    results.push(r);
+  }
+  out(results);
+  process.exit(results.some((r) => r.status === "error" || r.status === "compile-failed") ? 2 : 0);
 } else {
-  process.stderr.write("usage: cli.mjs brief|read <wikilink>|search <words>\n");
+  process.stderr.write("usage: cli.mjs brief|read <wikilink>|search <words>|init|ingest <file>|sweep\n");
   process.exit(64);
 }
