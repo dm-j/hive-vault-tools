@@ -118,6 +118,31 @@ database, depth and failure counts enforced in code, a silent frame popped on ti
 parent, and carried-forward state as typed records with the original task copied verbatim by the host, never retold by a
 model. The model only chooses the next step. This is the Manager pattern applied to delegation.
 
+## 3d. Cache-aware context (a requirement to retain)
+
+The projected session's literal tail grows N to 2N so the prompt prefix stays byte-stable, and it resets to N when the
+cache is cold, judged by PrefixRouter's `/cache-status` (today `{model, cache: live|expired, probe}`, keyed by the
+`x-session-id` the caller sends on inference; per-rule or per-endpoint probe type and TTL; an unreachable router or unknown
+state means "do not reset on a guess", falling back to the 2N count). This must survive the port and must be implemented
+by whatever assembles the context, including a Pi provider (which builds its context each wake and must send the same
+session header on its own requests).
+
+Models differ in what cold costs, so the policy is per role, data not code:
+- **Very cheap cached input (DeepSeek Flash).** Warm: grow freely to 2N. Cold: cut to N, because a cold fill pays full price
+  for everything sent, and a shorter tail is the saving.
+- **Short TTL and a price cliff (Haiku: 5 minute cache, a repricing above 100k input tokens).** The cache state is inferred
+  from time since the last send; and the outgoing input size matters even when warm: if the projected input would cross the
+  cliff (with a margin) the tail is cut regardless, to stay in the affordable zone. The size cap applies warm or cold.
+
+Decision, in order: (1) projected input over `cliffTokens x margin`: cut to fit; (2) cache cold, or unknown and older than
+the TTL by the fallback guess: reset to N; (3) otherwise warm: keep growing, up to 2N. Log the decision and its reason,
+metadata only.
+
+What PrefixRouter needs so the assembler holds no model knowledge: `/cache-status` also returning `ageMs` (since the last
+send for this session and model), `ttlMs`, and the last request's input token count for the session when it is known (the
+router already keeps a context breakdown), plus a per-rule `priceCliffTokens` and `cliffMargin` from its config. The
+assembler reads one response and applies the rule above; nothing in NanoClaw hardcodes TTLs or prices. Not built.
+
 ## 4. Open questions
 
 - Hive UI versus the upstream dashboard skill for the per-deployment page (leaning: Hive UI, dashboard read-only).
