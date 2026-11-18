@@ -168,6 +168,15 @@ Citations into a sealed transcript are stable because the file never changes.
   **block id** that is unique within the vault: `^<event-id>` (event ids already
   required by v0.5). Blocks are never renumbered. A correction is a new record
   that references the old block.
+- **Record format (settles Q8).** One message is one Markdown quote block followed by a standalone block id line:
+  `> **Lumen → DMJ - 2026-11-16T07:15:00-06:00** Optional subject`, the body as `>` lines, a blank line, `^lumen--dmj-20261116t071500-0600`.
+  Messages only (user, agent, agent-to-agent), never tool calls. Times are local with their UTC offset. The id is the
+  sender (`--recipient` when there is one) plus the local timestamp, `-0600` for a negative offset, `p0100` for a
+  positive one, `z` for UTC; a same-second collision from one sender gets `-2`, `-3`. Ids are unique within their file,
+  and a citation always carries the file path. The optional **subject** is a cue for search and is never shown to the
+  user. The file's day is the UTC day of the message. `src/transcript.mjs` (`cli.mjs append`) is the producer: no
+  model, validates, appends in one write, idempotent on identical content, never rewrites earlier text, and recovers from a torn
+  final write. Each instance appends only to its own file, so Syncthing never sees two writers.
 - **Sealing.** After UTC midnight plus a grace period, the manager seals the
   previous day's file for each writer-id (records hash, length). An unsealed
   file is treated as provisional and is not compiled from.
@@ -379,8 +388,7 @@ Query endpoints use Unix sockets under `$XDG_RUNTIME_DIR`, not TCP ports.
   (encrypted vault at rest, sealed backups, narrowed operator sudo).
 - **Q7.** Who writes the daily digest (producer job under which identity) and
   how that job's inference is metered.
-- **Q8.** Transcript record format and block-id syntax finalisation (v0.5
-  section 6.2 still defers this).
+- **Q8.** Settled in section 6 (record format). Open: whether transcripts are searchable (subjects are meant as search cues, but the search service and Seeker currently exclude `Journal/Transcripts/`).
 - **Q9.** Handling of very large or non-text originals (size limits, video,
   audio transcription).
 - **Q11.** Curation overrides (item 1 in section 13b): file format, who may edit it, and whether suppressions are exact phrases, patterns or concepts.

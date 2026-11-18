@@ -132,11 +132,16 @@ export class Vault {
     const re = new RegExp(`(^|\\s)\\^${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`);
     const i = lines.findIndex((l) => re.test(l));
     if (i < 0) return null;
-    let s = i, e = i;
-    while (s > 0 && lines[s - 1].trim() !== "") s--;
-    while (e < lines.length - 1 && lines[e + 1].trim() !== "") e++;
-    // a standalone "^id" line labels the paragraph above it
-    return lines[i].trim() === `^${id}` ? lines.slice(s, i).join("\n") : lines[i].replace(re, "").trim();
+    // a standalone "^id" line labels the paragraph above it (Obsidian allows a blank line between, as for quote blocks)
+    if (lines[i].trim() === `^${id}`) {
+      let e = i - 1;
+      while (e >= 0 && lines[e].trim() === "") e--;
+      if (e < 0) return "";
+      let s = e;
+      while (s > 0 && lines[s - 1].trim() !== "") s--;
+      return lines.slice(s, e + 1).join("\n");
+    }
+    return lines[i].replace(re, "").trim();
   }
 
   static sectionOf(lines, heading) {

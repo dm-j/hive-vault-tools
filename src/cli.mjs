@@ -3,6 +3,7 @@
 //   VAULT_ROOT=/vault node src/cli.mjs brief  < request.json   (request: {turns, briefings, hint})
 //   VAULT_ROOT=/vault node src/cli.mjs read '[[Note#^block]]'
 //   VAULT_ROOT=/vault node src/cli.mjs search "words"
+//   VAULT_ROOT=/vault INSTANCE=<writer-id> node src/cli.mjs append  < message.json   (transcript producer; no model)
 //   VAULT_ROOT=/vault GIT_DIR=/state/git node src/cli.mjs init
 //   VAULT_ROOT=/vault GIT_DIR=/state/git node src/cli.mjs ingest /vault/00-Inbox/<writer>/<file>
 //   VAULT_ROOT=/vault GIT_DIR=/state/git node src/cli.mjs sweep   (ingest every stable Inbox file, one at a time)
@@ -24,6 +25,15 @@ if (cmd === "read") {
   process.stderr.write(JSON.stringify({ ok: r.ok, toolCalls: r.toolCalls, submits: r.submits, ms: r.ms, model: r.model }) + "\n");
   out(r);
   process.exit(r.ok ? 0 : 2);
+} else if (cmd === "append") {
+  // stdin: one JSON message, an array, or JSON lines: {instance?, from, to?, ts, subject?, body}. INSTANCE env is the default writer id.
+  const { appendMessage } = await import("./transcript.mjs");
+  const raw = fs.readFileSync(0, "utf8").trim();
+  let msgs;
+  try { const j = JSON.parse(raw); msgs = Array.isArray(j) ? j : [j]; } catch { msgs = raw.split("\n").filter(Boolean).map((l) => JSON.parse(l)); }
+  const results = msgs.map((m) => { try { return appendMessage(root, { instance: process.env.INSTANCE, ...m }); } catch (e) { return { status: "error", error: e.message }; } });
+  out(results);
+  process.exit(results.some((r) => r.status === "error") ? 2 : 0);
 } else if (cmd === "init" || cmd === "ingest" || cmd === "sweep") {
   const { initVault, ingestFile, sweepInbox, repairOrphans } = await import("./manager/manager.mjs");
   const { compileOriginal } = await import("./manager/compile.mjs");
@@ -47,6 +57,6 @@ if (cmd === "read") {
   out(results);
   process.exit(results.some((r) => r.status === "error" || r.status === "compile-failed") ? 2 : 0);
 } else {
-  process.stderr.write("usage: cli.mjs brief|read <wikilink>|search <words>|init|ingest <file>|sweep\n");
+  process.stderr.write("usage: cli.mjs brief|read <wikilink>|search <words>|append|init|ingest <file>|sweep\n");
   process.exit(64);
 }
