@@ -57,7 +57,10 @@ tools, bounded work, results validated before they flow on. It has consequences 
   (opt-in, as in the old fork) every message it sends or receives is recorded: the user, and other agents. So Lumen's
   transcript shows `Lumen → Routine`, `Dispatcher → Lumen` and `Lumen → DMJ` alike, each header carrying both names for
   agent traffic (a human's own messages carry no recipient, as in the samples). Plain agent names, no "(Agent)" suffix.
-  Tool calls are not messages and are never recorded. Dispatcher and Routine are task agents and need no transcript of
+  Tool calls are not messages and are never recorded. **The criterion is the projected session:** an agent's transcript
+  exists because it feeds that agent's briefing and literal tail (and the digests that cite it), so only agents that run a
+  projected session have one (Lumen today). Computation, Dispatcher and Routine have none; what reaches Lumen from them is in hers.
+  Transcripts are opt-in per agent group, declared in inventory and asserted by `hive verify`; the sidecar tails enabled groups only. Dispatcher and Routine are task agents and need no transcript of
   their own; what they say to Lumen is already in hers. Traffic that never touches a transcript-enabled agent (for
   example Dispatcher to Routine) is not recorded anywhere, by design.
 - **The Dispatcher is a router, not a worker.** It does nothing itself: it decomposes, delegates, relays a task agent's
