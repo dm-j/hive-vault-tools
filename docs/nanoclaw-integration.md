@@ -1,6 +1,6 @@
 # Integrating the vault system with NanoClaw (design notes, 2026-11-18)
 
-Status: decisions recorded, nothing built. The older customised fork (`dm-j/lumen-nanoclaw`) is the specification and a
+Status: design approved by David on 2026-11-18, including the three session states (open, closing, closed); nothing built. Hook inventory: docs/nanoclaw-hook-inventory.md. The older customised fork (`dm-j/lumen-nanoclaw`) is the specification and a
 source of tests; `dm-j/hive-nanoclaw` (currently identical to upstream, 0 commits ahead) is where the work lands.
 
 ## 1. Getting the code in without a fork that drifts
@@ -18,7 +18,7 @@ source of tests; `dm-j/hive-nanoclaw` (currently identical to upstream, 0 commit
 - **Rebase canary.** A scheduled job rebases the series on upstream `main` and runs the tests, so conflicts arrive small.
 - **Transcripts first as an out-of-tree sidecar** (reads `inbound.db`/`outbound.db`, no NanoClaw patch). Unverified:
   whether delivered state is readable from outside. Spike before committing.
-- **Still to do:** the hook inventory against upstream HEAD (which hooks exist, which are missing).
+- **Hook inventory:** done, see docs/nanoclaw-hook-inventory.md (four small gaps).
 
 ## 2. Three levels of authority
 
