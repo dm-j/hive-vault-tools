@@ -70,10 +70,24 @@ tools, bounded work, results validated before they flow on. It has consequences 
 - **The Seeker is a natural task agent** behind the Dispatcher (`memory_recall`), and `memory_remember` writes to
   `00-Inbox/<writer>/` with the writer fixed by the registry.
 
+## 3b. Pi as a provider for the narrow agents
+
+Most task agents (Dispatcher, Computation, Routine) suit Pi better than Claude Code: Pi registers only the tools it is
+given, so there is no built-in Bash or Write to forget to deny, no CLAUDE.md that loads behind a system-prompt replace, and
+no CLI output format to track. The old fork's shim notes record all three failures. A granted shim becomes a Pi custom tool
+from its manifest entry, the mechanism the Manager and Seeker already use.
+
+Upstream's `AgentProvider` seam (`query`, `isSessionInvalid`, optional `onExchangeComplete`, `maybeRotateContinuation`)
+takes non-default providers as skill payloads (OpenCode, Codex, Cursor), so a Pi provider is almost all adds. None exists
+upstream. Chosen per agent group: Lumen can stay on Claude while task agents use Pi. Costs: one model call per hop
+(Routine to Dispatcher to Computation and back), relay fidelity (the Dispatcher should pass results through unchanged), and
+the old `isRepeatLoop` guard in agent-route must be kept in the port.
+
 ## 4. Open questions
 
 - Hive UI versus the upstream dashboard skill for the per-deployment page (leaning: Hive UI, dashboard read-only).
 - How the management page authenticates the agent's user, given the tenant boundary and operator-blind goal.
 - Shim credentials: through OneCLI (decided) and what the ceiling must record to enforce it.
 - Where shims execute if the controller runs in a container, and how the pinned tools reach it.
+- A Pi provider spike (Computation first), and how Pi sessions persist or deliberately do not.
 - Whether the Dispatcher's agent-to-agent grants are managed on the same page as shim grants.
