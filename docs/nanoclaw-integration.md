@@ -101,6 +101,15 @@ catch what slips through, and nothing in the host makes a reply impossible. For 
 - a regression test with two scripted, polite mock agents that must stop within N messages (upstream ships a mock provider);
 - transcripts skip pure acknowledgments (`noReply` with no result) and keep completion reports, which carry results.
 
+**Closing is not killing (David's design; not found in `lumen-nanoclaw` main, where `report_completion` sets
+`closed` at once and the only limits are a 30-minute heartbeat ceiling and GC of spent scheduled-task sessions).** Closing a
+session closes it to inbound messages only, so it can tear itself down, release resources and make notes. A timeout stops
+transient sessions becoming immortal. Proposed states: `open`, `closing` (no inbound; the container runs on for a short
+grace period, then the host stops it), `closed`. Each open frame also has a host-enforced maximum lifetime; passing it forces
+`closing` and pops the frame with a structured `FAILURE(timeout)` to the parent unless a completion was already sent. A
+message aimed at a `closing` or `closed` session is dropped, with a "session closed" notice to the sender unless it was
+`noReply`. Open: may a closing session still send (a final note to its parent) or only write files?
+
 **Direction (not built).** Make the host the stack machine: a ledger of frames (parent, depth, budget, deadline) in the
 database, depth and failure counts enforced in code, a silent frame popped on timeout with a structured failure to the
 parent, and carried-forward state as typed records with the original task copied verbatim by the host, never retold by a
