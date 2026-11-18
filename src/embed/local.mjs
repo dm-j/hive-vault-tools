@@ -37,7 +37,7 @@ export class LocalEmbedder {
         if (toks.length > limit) t = this.model.detokenize(toks.slice(0, limit));
         const e = await this.ctx.getEmbeddingFor(t);
         out.push(Array.from(e.vector));
-        this.msPerInput = 0.7 * this.msPerInput + 0.3 * (performance.now() - t0);
+        this.msPerInput = 0.7 * this.msPerInput + 0.3 * Math.min(performance.now() - t0, 3 * this.msPerInput); // see local-socket.mjs
       }
       return out;
     };

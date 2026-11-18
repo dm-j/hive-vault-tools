@@ -13,7 +13,10 @@ export class SocketLocalEmbedder {
   async embed(inputs) {
     const t0 = performance.now();
     const v = await this.client.embed(inputs, { timeoutMs: this.timeoutMs });
-    this.msPerInput = 0.7 * this.msPerInput + 0.3 * ((performance.now() - t0) / inputs.length);
+    // A cold start (model load, or waiting behind another tenant's load) is not the steady speed: one sample can raise
+    // the estimate at most threefold, so a single outlier cannot make the budget refuse every batch for minutes.
+    const sample = Math.min((performance.now() - t0) / inputs.length, 3 * this.msPerInput);
+    this.msPerInput = 0.7 * this.msPerInput + 0.3 * sample;
     this.ctx = true;
     return v;
   }

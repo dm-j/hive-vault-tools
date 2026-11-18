@@ -134,3 +134,17 @@ test("GPU is a setting: passed to the runtime, reported as the device, and CPU s
   assert.equal(parseGpu(undefined), false); assert.equal(parseGpu("false"), false); assert.equal(parseGpu("auto"), "auto");
   assert.throws(() => parseGpu("opencl"), /EMBED_GPU must be/);
 });
+
+test("a cold-start outlier cannot make the time budget refuse every batch", async (t) => {
+  let delay = 400;                                         // the first calls are slow (model load), later ones fast
+  const scheduler = new FairScheduler({ embed: async (inputs) => { await new Promise((r) => setTimeout(r, delay)); return inputs.map(vec); } });
+  const srv = createTenantServer({ tenant: "t3", scheduler, log: () => {} });
+  t.after(() => srv.close());
+  const sock = await listen(srv, "t3");
+  const local = new SocketLocalEmbedder({ socketPath: sock, timeoutMs: 5000, initialMsPerInput: 100 });
+  await local.embed(["cold"]);                              // ~400 ms for one input = 4x the estimate
+  assert.ok(local.msPerInput <= 100 * (0.7 + 0.3 * 3) + 1, `estimate rose to ${Math.round(local.msPerInput)} ms, at most 3x per sample`);
+  delay = 5;
+  for (let i = 0; i < 12; i++) await local.embed(["warm"]);
+  assert.ok(local.msPerInput < 60, `estimate recovered to ${Math.round(local.msPerInput)} ms`);
+});
