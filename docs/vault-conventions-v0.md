@@ -383,8 +383,34 @@ Query endpoints use Unix sockets under `$XDG_RUNTIME_DIR`, not TCP ports.
   section 6.2 still defers this).
 - **Q9.** Handling of very large or non-text originals (size limits, video,
   audio transcription).
+- **Q11.** Curation overrides (item 1 in section 13b): file format, who may edit it, and whether suppressions are exact phrases, patterns or concepts.
 - **Q10.** Retention: whether anything in `Originals/` is ever removable (legal,
   sensitive data) and how that interacts with immutability.
+
+## 13b. Memory hygiene: attractors and durable human curation
+
+**Observed failure (operator, 2026-11-18):** in the previous system the agent's memory developed "strange attractors":
+a concept (the example was "the concept of laundering") that, through repeated retrieval, discussion, digesting and
+re-recording, came to dominate, so the agent got stuck in conceptual orbit around it. The operator had to hand-edit the
+offending sequences out of the memory. Hand edits are expected to stay rare and to be corrective.
+
+Requirements this puts on the design (status in brackets):
+1. **Human fixes must be durable.** Evidence is immutable, so an edit that removes a concept from compiled knowledge
+   would be undone by the next ingest or rebuild, because the sources still contain it. Corrections are therefore
+   recorded as overrides, not as edits to evidence: a human-owned `Registry/Curation.md` listing suppressions (a
+   phrase, a concept) and retractions (`[[source#^block]]`, with a reason). The Manager loads them into the compile
+   prompt and enforces them mechanically (a staged statement matching a suppression is rejected). [not built]
+2. **Briefings are derived, never evidence.** A briefing injected into a conversation must be recorded in the transcript
+   as derived content, and the digester and compiler must exclude it (or mark it `derived_from`), or it re-enters the
+   memory as new evidence and amplifies itself. [rule only; digests not built]
+3. **Detect an attractor while it is small.** A deterministic maintenance check (no model): flag a page or concept whose
+   inbound links or citations grow abnormally fast, or that is linked from a large share of recently created pages, as a
+   question in `Registry/Questions/`. [not built]
+4. **Enforce the echo guard.** A source whose `derived_from` points into the vault must not count as independent
+   corroboration of a claim already compiled from the same material. Today `derived_from` is recorded but not enforced.
+   [not built]
+5. **Saturation at retrieval.** Track how often the same note or block is surfaced in briefings over a window and
+   penalise or flag a source that keeps coming back. [not built]
 
 ## 14. Discoveries log
 
