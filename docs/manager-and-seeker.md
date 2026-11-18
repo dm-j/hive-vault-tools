@@ -131,15 +131,28 @@ apply: atomic writes, sidecar `compiled_into`, log.md, rebuild Knowledge/index.m
   manager touches nothing, not even its skeleton. A missing control mount also means paused.
 
 ### Routine maintenance (conflicts)
-Policy (operator, 2026-11-18): leave the synced folder alone, accept the occasional Syncthing conflict, detect and flag
-it. The Manager runs a deterministic maintenance pass every few minutes (`MANAGER_MAINT_S`, default 300):
-- finds `name.sync-conflict-DATE-TIME-DEVICE.ext` files (ignoring `.obsidian`, `.stversions`, `.stfolder`);
-- writes one question per conflict to `Registry/Questions/` saying which file, which other version, when and from which
-  device, and what to do; flagging is idempotent;
-- **never resolves a conflict and never reads or changes the conflict copy**; which version wins is a human decision;
-- closes the question (`status: resolved`) once the other version is gone;
-- while **paused it only counts** conflicts (reported in the heartbeat) and writes nothing.
-Conflict copies are kept out of the notes index, search, the qmd index and the ingest queue.
+Policy (operator, 2026-11-18): leave the synced folder alone, accept the occasional Syncthing conflict, and have the
+manager resolve it only when it is confident, logging everything it does. Every `MANAGER_MAINT_S` seconds (default 300)
+it finds `name.sync-conflict-DATE-TIME-DEVICE.ext` files (ignoring `.obsidian`, `.stversions`, `.stfolder`) and, per
+conflict, decides one of four things:
+
+| Decision | When | Action |
+|---|---|---|
+| **identical** | byte-identical, or the same text after normalising line endings and trailing whitespace (a sync race, or Windows CRLF against Linux LF) | remove the conflict copy, keep the current file untouched |
+| **additions-merge** | a Markdown note outside the single-owner areas where BOTH sides only added lines relative to a common ancestor found in the manager's git history, the merge is clean, and neither side edited the frontmatter | keep the union of both sides' additions, remove the conflict copy |
+| **flag** | anything else: a changed or deleted line, overlapping additions, a frontmatter edit, no ancestor in history, a binary file that differs, a file over 200 KB, or any difference at all in `Originals/`, `Journal/Transcripts/`, `Knowledge/`, `Registry/` | open a question in `Registry/Questions/`; change nothing |
+| **defer** | either file changed in the last minute (still being written or synced) | do nothing this pass |
+
+Why these limits: a base equal to one side would silently pick the other side, so it is never used; changed or deleted
+lines carry intent the manager cannot judge; areas with a single owner (compiled pages, evidence, transcripts) are where
+a human edit colliding with the manager's own output matters most.
+
+Everything it does is reversible and logged: a git snapshot of both versions is committed BEFORE acting and another commit
+after; a line goes into `Knowledge/log.md`; the conflict's question note is written as `status: resolved` with the
+method, and for merges it embeds the other version's full text (the git history lives outside the vault, so this lets you
+recover without access to it). Control with `MANAGER_RECONCILE=off|identical|full` (default `full`). Flagged questions
+close themselves once the other version is gone. While **paused** the manager only counts conflicts (in the heartbeat)
+and writes nothing. Conflict copies are kept out of the notes index, search, the qmd index and the ingest queue.
 
 ## Operating them
 - **Deployed by** `hive-infra` (`hive_vault_services`): per deployment, one compose project with `search`, `seeker`
@@ -168,5 +181,7 @@ to entity pages), transcript sealing and digest rollups, the image extractor.
   verifier is the obvious next safeguard.
 - The novelty check is a heuristic (word-sequence overlap).
 - Non-text originals are kept and queued; extraction (PDF text, `role/vision` for images) is designed, not built.
-- Daily jobs (sealing, digests, entity scan, lint) are not built; the Manager ingests and flags sync conflicts.
+- Daily jobs (sealing, digests, entity scan, lint) are not built; the Manager ingests and handles sync conflicts.
+- Conflict reconciliation merges text only when both sides purely added lines; it cannot judge intent, so edits and deletions
+  are always flagged. It also does not detect conflicts that have not yet replicated to its copy.
 - The Seeker's briefing format is configurable per request but its defaults are our best reading of the target format.

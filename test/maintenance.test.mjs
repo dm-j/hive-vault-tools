@@ -47,9 +47,9 @@ test("flagging is idempotent, explains what to do, and never touches the files",
 test("the question closes itself when the other version is gone", () => {
   const root = tmp();
   w(root, "Knowledge/Topics/Scan.md"); const other = w(root, CF);
-  maintain({ vaultRoot: root, write: true, commit: () => {} });
+  maintain({ vaultRoot: root, write: true, mode: "off", commit: () => {} });   // flagging is what this test is about
   fs.rmSync(other);
-  const r = maintain({ vaultRoot: root, write: true, now: new Date("2026-11-19T08:00:00Z"), commit: () => {} });
+  const r = maintain({ vaultRoot: root, write: true, mode: "off", now: new Date("2026-11-19T08:00:00Z"), commit: () => {} });
   assert.equal(r.closed, 1); assert.equal(r.conflicts, 0);
   const f = fs.readdirSync(path.join(root, "Registry/Questions")).find((x) => x.startsWith("conflict-"));
   const { data } = splitDoc(fs.readFileSync(path.join(root, "Registry/Questions", f), "utf8"));
@@ -61,13 +61,13 @@ test("paused: conflicts are counted but nothing is written", async () => {
   w(root, "Knowledge/Topics/Scan.md"); w(root, CF);
   fs.writeFileSync(path.join(control, "paused"), "");
   const status = {};
-  const step = makeStepper({ control, status, log: () => {}, init: () => assert.fail("no init"), repair: () => [], tickFn: async () => assert.fail("no tick"), maintFn: (write) => maintain({ vaultRoot: root, write, commit: () => {} }) });
+  const step = makeStepper({ control, status, log: () => {}, init: () => assert.fail("no init"), repair: () => [], tickFn: async () => assert.fail("no tick"), maintFn: (write) => maintain({ vaultRoot: root, write, mode: "off", commit: () => {} }) });
   assert.equal(await step(), "paused");
   assert.equal(status.conflicts, 1);
   assert.equal(fs.existsSync(path.join(root, "Registry")), false, "a paused manager writes nothing");
   fs.rmSync(path.join(control, "paused"));
   const g = tmp(); initVault(root, g);
-  const step2 = makeStepper({ control, status, log: () => {}, init: () => null, repair: () => [], tickFn: async () => {}, maintFn: (write) => maintain({ vaultRoot: root, write, commit: () => {} }) });
+  const step2 = makeStepper({ control, status, log: () => {}, init: () => null, repair: () => [], tickFn: async () => {}, maintFn: (write) => maintain({ vaultRoot: root, write, mode: "off", commit: () => {} }) });
   assert.equal(await step2(), "running");
   assert.ok(fs.readdirSync(path.join(root, "Registry/Questions")).some((f) => f.startsWith("conflict-")), "running: flagged");
 });

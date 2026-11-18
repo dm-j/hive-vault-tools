@@ -28,3 +28,15 @@ export function commitAll(vaultRoot, gitDir, message) {
 }
 
 export const headFiles = (vaultRoot, gitDir) => git(vaultRoot, gitDir, ["show", "--name-only", "--format=", "HEAD"]).trim().split("\n").filter(Boolean);
+
+// Committed versions of one file, newest first (text), for finding a common ancestor. Empty if never committed.
+export function fileVersions(vaultRoot, gitDir, rel, limit = 15) {
+  const r = spawnSync("git", [`--git-dir=${gitDir}`, `--work-tree=${vaultRoot}`, "log", `-n${limit}`, "--format=%H", "--", rel], { encoding: "utf8" });
+  if (r.status !== 0) return [];
+  const out = [];
+  for (const h of r.stdout.split("\n").filter(Boolean)) {
+    const v = spawnSync("git", [`--git-dir=${gitDir}`, `--work-tree=${vaultRoot}`, "show", `${h}:${rel}`], { encoding: "utf8", maxBuffer: 4 * 1024 * 1024 });
+    if (v.status === 0) out.push({ commit: h.slice(0, 10), text: v.stdout });
+  }
+  return out;
+}

@@ -51,7 +51,7 @@ export function makeStepper({ control, init, repair, tickFn, maintFn, status = {
       await tickFn();
     }
     if (maintFn) {
-      try { const m = maintFn(now === "running"); if (m) { status.conflicts = m.conflicts; if (m.added || m.closed) log({ maintenance: "conflicts", open: m.conflicts, flagged: m.added, resolved: m.closed }); } }
+      try { const m = maintFn(now === "running"); if (m) { status.conflicts = m.conflicts; if (m.added || m.closed || m.reconciled) log({ maintenance: "conflicts", open: m.conflicts, flagged: m.added, closed: m.closed, auto_reconciled: m.reconciled }); } }
       catch (e) { log({ maintenanceError: String(e.message).slice(0, 120) }); }
     }
     return state;
@@ -76,7 +76,7 @@ export async function main(env = process.env) {
   let lastMaint = 0;
   const step = makeStepper({
     control: env.MANAGER_CONTROL, log, status,
-    maintFn: (write) => { if (Date.now() - lastMaint < maintEveryMs) return null; lastMaint = Date.now(); return maintain({ vaultRoot, gitDir, write }); },
+    maintFn: (write) => { if (Date.now() - lastMaint < maintEveryMs) return null; lastMaint = Date.now(); return maintain({ vaultRoot, gitDir, write, mode: env.MANAGER_RECONCILE ?? "full", log }); },
     init: () => initVault(vaultRoot, gitDir), repair: () => repairOrphans(vaultRoot),
     tickFn: () => tick({ vaultRoot, gitDir, capturedWriters: captured, precheck: () => routerUp(routerUrl), ingest, log }),
   });
