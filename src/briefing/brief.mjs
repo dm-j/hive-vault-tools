@@ -5,12 +5,13 @@ import path from "node:path";
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { Vault } from "../vault.mjs";
+import { QmdSearch } from "../search/qmd.mjs";
 import { validateBriefing, renderBriefing } from "./validate.mjs";
 
 const text = (t) => ({ content: [{ type: "text", text: t }], details: {} });
 const here = path.dirname(new URL(import.meta.url).pathname);
 
-export function seekerTools({ vault, context, format, state, maxToolCalls, maxSubmits }) {
+export function seekerTools({ vault, searcher, context, format, state, maxToolCalls, maxSubmits }) {
   return (pi) => {
     const guardBudget = () => {
       if (++state.toolCalls > maxToolCalls) throw new Error("tool-call budget exhausted: call submit_briefing now with what you have");
@@ -18,17 +19,18 @@ export function seekerTools({ vault, context, format, state, maxToolCalls, maxSu
     pi.registerTool({
       name: "search_vault",
       label: "Search vault",
-      description: "Search the vault's notes (knowledge pages, digests, originals' sidecars; raw transcripts are not searched). Returns matching notes with snippet lines; block ids (^id) are shown where present so you can cite them.",
+      description: "Search the vault's notes (knowledge pages, digests, sidecars of original documents; raw transcripts are not searched). `query` is what you are looking for, in a sentence or a few words. `keywords` (optional) are exact names or terms worth matching literally, one word each: people, places, products, identifiers. Results show block ids (^id) at the end of lines where present, so you can cite them.",
       parameters: Type.Object({
-        query: Type.String({ description: "words or names to look for" }),
+        query: Type.String({ description: "what you are looking for, in plain words" }),
+        keywords: Type.Optional(Type.Array(Type.String(), { description: "exact names/terms, one word each" })),
         limit: Type.Optional(Type.Number({ description: "max results (default 8)" })),
         include_archived: Type.Optional(Type.Boolean({ description: "also search archived/superseded notes (default false)" })),
       }),
       async execute(_id, p) {
         guardBudget();
-        const r = vault.search(p.query, { limit: Math.min(p.limit ?? 8, 15), includeArchived: !!p.include_archived, exclude: ["Journal/Transcripts/"] });
+        const r = await searcher.search(p.query, { keywords: p.keywords, limit: Math.min(p.limit ?? 8, 15), includeArchived: !!p.include_archived });
         if (!r.length) return text("(no matches)");
-        return text(r.map((x) => `${x.path}  [${x.status}${x.lastVerified ? ", verified " + x.lastVerified : ""}]  score ${x.score}\n${x.snippets.map((s) => "  | " + s).join("\n")}`).join("\n\n"));
+        return text(r.map((x) => `${x.path}  [${x.status}${x.lastVerified ? ", verified " + x.lastVerified : ""}]\n${x.snippets.map((s) => "  | " + s).join("\n")}`).join("\n\n"));
       },
     });
     pi.registerTool({
@@ -97,6 +99,10 @@ export async function runBriefing(request, opts = {}) {
     providers: { router: { baseUrl: routerUrl, api: "anthropic-messages", apiKey: "unused-router-holds-the-credential", models: [{ id: modelId }] } },
   }));
   const state = { toolCalls: 0, submits: 0, accepted: null };
+  const qmdUrl = opts.qmdUrl ?? process.env.QMD_URL;
+  const searcher = qmdUrl
+    ? new QmdSearch({ url: qmdUrl, vault, collections: (process.env.QMD_COLLECTIONS ?? "vault").split(",") })
+    : { stats: { qmd: 0, fallback: 0 }, async search(q, o) { this.stats.fallback++; return vault.search(q, { ...o, exclude: ["Journal/Transcripts/"] }).map((x) => ({ ...x, via: "scan" })); } };
   const context = `${Array.isArray(request.turns) ? request.turns.map((x) => x.text).join("\n") : request.turns ?? ""}\n${request.briefings ?? ""}`;
 
   const modelRuntime = await ModelRuntime.create({ authPath: path.join(agentDir, "auth.json"), modelsPath: path.join(agentDir, "models.json") });
@@ -109,7 +115,7 @@ export async function runBriefing(request, opts = {}) {
     .replaceAll("{{primaryWords}}", String(request.format?.primaryWords ?? 120));
   const loader = new DefaultResourceLoader({
     cwd: "/tmp", agentDir,
-    extensionFactories: [seekerTools({ vault, context, format: request.format ?? {}, state, maxToolCalls: opts.maxToolCalls ?? 24, maxSubmits: opts.maxSubmits ?? 4 })],
+    extensionFactories: [seekerTools({ vault, searcher, context, format: request.format ?? {}, state, maxToolCalls: opts.maxToolCalls ?? 24, maxSubmits: opts.maxSubmits ?? 4 })],
     noContextFiles: true,
     systemPromptOverride: () => systemPrompt,
     appendSystemPromptOverride: () => [],
@@ -132,7 +138,7 @@ export async function runBriefing(request, opts = {}) {
     fs.rmSync(agentDir, { recursive: true, force: true });
   }
   // metadata only: never log content (see vault-conventions section 10)
-  const meta = { ok: !!state.accepted, toolCalls: state.toolCalls, submits: state.submits, ms: Date.now() - started, model: modelId };
+  const meta = { ok: !!state.accepted, toolCalls: state.toolCalls, submits: state.submits, ms: Date.now() - started, model: modelId, search: searcher.stats };
   if (!state.accepted) return { ...meta, error: "no accepted briefing", lastRejection };
   return { ...meta, structured: state.accepted, markdown: renderBriefing(state.accepted) };
 }

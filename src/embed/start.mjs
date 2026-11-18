@@ -1,0 +1,41 @@
+// Build and start the embedding gateway from environment-style configuration (see docs/offbox-embeddings.md).
+// The API key can come from a file (Docker secret). Returns { gateway, server, spaceId, remote, local }.
+import fs from "node:fs";
+import { CircuitBreaker } from "./breaker.mjs";
+import { RemoteEmbedder } from "./remote.mjs";
+import { LocalEmbedder } from "./local.mjs";
+import { EmbeddingGateway } from "./gateway.mjs";
+import { createServer } from "./server.mjs";
+
+const defaultLog = (o) => console.log(JSON.stringify({ t: new Date().toISOString(), ...o }));
+
+export function startGateway(env = process.env, { log = defaultLog } = {}) {
+  const num = (k, d) => (env[k] ? Number(env[k]) : d);
+  const apiKey = env.EMBED_REMOTE_API_KEY_FILE ? fs.readFileSync(env.EMBED_REMOTE_API_KEY_FILE, "utf8").trim() : env.EMBED_REMOTE_API_KEY;
+  const spaceId = env.EMBED_SPACE_ID ?? "hive-embed-v1";
+
+  const remote = env.EMBED_REMOTE_URL
+    ? new RemoteEmbedder({
+        url: env.EMBED_REMOTE_URL, apiKey, model: env.EMBED_REMOTE_MODEL ?? spaceId,
+        timeoutMs: num("EMBED_REMOTE_TIMEOUT_MS", 8000), socketPath: env.EMBED_REMOTE_SOCKET, caFile: env.EMBED_REMOTE_CA_FILE,
+        dimensions: env.EMBED_DIMENSIONS ? Number(env.EMBED_DIMENSIONS) : undefined,
+      })
+    : null;
+  const fallback = env.EMBED_FALLBACK ?? "cpu";
+  const local = fallback === "cpu" && env.EMBED_LOCAL_MODEL_PATH ? new LocalEmbedder({ modelPath: env.EMBED_LOCAL_MODEL_PATH }) : null;
+  if (!remote && !local) throw new Error("configure EMBED_REMOTE_URL and/or EMBED_LOCAL_MODEL_PATH");
+
+  const gateway = new EmbeddingGateway({
+    remote, local, fallback,
+    budgetMs: num("EMBED_BUDGET_MS", 25000),
+    canaryMinCosine: num("EMBED_CANARY_MIN_COSINE", 0.95),
+    breaker: new CircuitBreaker({ failureThreshold: num("EMBED_BREAKER_FAILURES", 3), openMs: num("EMBED_BREAKER_OPEN_MS", 30000), maxOpenMs: num("EMBED_BREAKER_MAX_OPEN_MS", 600000) }),
+  });
+  const server = createServer(gateway, { spaceId, log });
+  server.listen(num("EMBED_PORT", 8191), env.EMBED_HOST ?? "0.0.0.0", () => log({ listening: true, space: spaceId, remote: remote?.host ?? null, cpuFallback: !!local }));
+  gateway.warm().then(() => {
+    const h = gateway.health().remote;
+    log({ warmed: true, ...(h && { breaker: h.breaker.state, incompatible: h.incompatible }) });
+  });
+  return { gateway, server, spaceId, remote, local };
+}

@@ -1,0 +1,37 @@
+# Search service
+
+One container runs three things (`src/search/service.mjs`): the embedding gateway (`docs/offbox-embeddings.md`), the
+qmd HTTP server (BM25 + vector search, rank-fused, no re-ranking), and a loop that runs `qmd update` and `qmd embed`
+every `UPDATE_INTERVAL_S` seconds (default 30; cheap when nothing changed). The vault is mounted **read-only**; the
+index and qmd config live in a state volume and can be rebuilt at any time.
+
+Seekers and the manager reach it by HTTP on an internal Docker network (`QMD_URL=http://qmd:8181`). The service
+container has no internet; its only way out is the optional embedding-tunnel socket.
+
+## Run (what `spike/live.sh` did)
+```
+docker network create --internal search_net
+docker run -d --name search --network search_net --network-alias qmd \
+  --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+  -v VAULT:/vault:ro -v STATE/cache:/cache -v STATE/config:/config -v MODELS:/models:ro \
+  -e EMBED_LOCAL_MODEL_PATH=/models/hf_ggml-org_embeddinggemma-300M-Q8_0.gguf \
+  [-e EMBED_REMOTE_URL=... -e EMBED_REMOTE_SOCKET=... -v ~/embed-tunnel:/tunnel]  # optional off-box embeddings
+  -w /app --entrypoint node vault-tools:1 /app/src/search/service.mjs
+# a seeker joins both networks: router_down (model) and search_net (search)
+docker create --name seeker --network router_down -i ... -e QMD_URL=http://qmd:8181 -e QMD_COLLECTIONS=vault vault-tools:1 brief
+docker network connect search_net seeker
+```
+Only the embedding model (about 300 MB) is needed; qmd's query-expansion and re-ranking models are not used.
+
+## How search_vault queries it
+One `lex:` (BM25) query per distinctive keyword plus one `vec:` query with the whole question, fused by qmd. qmd
+keyword queries require ALL terms, so a multi-word keyword list often returns nothing; one query per keyword gives
+OR-like behaviour. Measured on 18 known-answer queries over the Pi docs (hit@1 / MRR): BM25 with all keywords in
+one query 8/18, 0.44; vectors only 13/18, 0.77; BM25 + vectors in one query 13/18, 0.78; one BM25 per keyword +
+vectors 14/18, 0.84 (`bench/qmd-eval.mjs`). Hits are mapped back to vault notes (stale or archived/superseded notes
+and raw transcripts dropped, one row per note) and shown with the lines around the hit so `^block` ids can be cited.
+If the service is unreachable, `search_vault` falls back to the built-in scan behind a circuit breaker.
+
+## Ignored by default
+`Journal/Transcripts/**`, `00-Inbox/**`, `.obsidian/**`, `Knowledge/_Archive/**`, `**/original.*` (override with
+`QMD_IGNORE`, comma-separated).
