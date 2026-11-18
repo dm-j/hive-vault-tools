@@ -1,0 +1,77 @@
+// The embedding gateway logic: off-box first (with a circuit breaker), CPU fallback, one declared vector space.
+import { CircuitBreaker } from "./breaker.mjs";
+
+export class GatewayError extends Error {
+  constructor(status, message, retryAfterS) { super(message); this.status = status; this.retryAfterS = retryAfterS; }
+}
+
+export const l2 = (v) => { const n = Math.sqrt(v.reduce((s, x) => s + x * x, 0)); return n === 0 ? v : v.map((x) => x / n); };
+export const cosine = (a, b) => { let d = 0, na = 0, nb = 0; for (let i = 0; i < a.length; i++) { d += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i]; } return d / Math.sqrt(na * nb); };
+
+// Fixed strings used to prove the remote and the local model share one vector space.
+export const CANARY = ["The quick brown fox jumps over the lazy dog.", "Follow-up scan booked for 3 December at 09:40.", "Kitchen fitter starts on Monday."];
+
+export class EmbeddingGateway {
+  constructor({ remote = null, local = null, breaker, budgetMs = 25_000, canaryMinCosine = 0.95, fallback = "cpu", now = () => Date.now() }) {
+    Object.assign(this, { remote, local, budgetMs, canaryMinCosine, fallback, now });
+    this.breaker = breaker ?? new CircuitBreaker({ now });
+    this.stats = { remoteInputs: 0, cpuInputs: 0, remoteCalls: 0, cpuCalls: 0, refused: 0 };
+    this.remoteIncompatible = null;   // reason string if the canary failed
+    this.needCanary = !!(remote && local);
+    this.dims = null;
+    this.localCanary = null;
+  }
+
+  async #canary() {
+    try {
+      const r = await this.remote.embed(CANARY);          // remote first: if it is down, no CPU is spent
+      this.localCanary ??= await this.local.embed(CANARY); // computed once, then cached
+      const l = this.localCanary;
+      if (r[0].length !== l[0].length) throw new Error(`dimensions differ: remote ${r[0].length}, local ${l[0].length}`);
+      const worst = Math.min(...r.map((v, i) => cosine(v, l[i])));
+      if (worst < this.canaryMinCosine) throw new Error(`remote model differs from the local fallback (cosine ${worst.toFixed(3)} < ${this.canaryMinCosine})`);
+      this.needCanary = false; this.remoteIncompatible = null; this.dims = r[0].length;
+    } catch (e) {
+      if (/differ/.test(e.message)) { this.remoteIncompatible = e.message; this.breaker.trip(e.message); }
+      else this.breaker.failure(e);
+      throw e;
+    }
+  }
+
+  async embed(inputs) {
+    const deadline = this.now() + this.budgetMs;
+    if (this.remote && this.breaker.allow()) {
+      try {
+        if (this.needCanary) await this.#canary();
+        const v = await this.remote.embed(inputs, { timeoutMs: Math.min(this.remote.timeoutMs, Math.max(1000, deadline - this.now())) });
+        this.breaker.success();
+        this.stats.remoteCalls++; this.stats.remoteInputs += inputs.length;
+        return { vectors: v.map(l2), backend: "remote" };
+      } catch (e) {
+        if (!this.remoteIncompatible) this.breaker.failure(e);
+        if (this.remote && !this.remoteIncompatible && e.retryable === false) this.needCanary = !!this.local;
+      }
+    }
+    if (!this.local || this.fallback === "none") {
+      this.stats.refused++;
+      throw new GatewayError(503, "no embedding backend available", Math.ceil((this.breaker.retryAfterMs() || 30_000) / 1000));
+    }
+    const remaining = deadline - this.now();
+    const estimate = inputs.length * this.local.msPerInput;
+    if (estimate > remaining) {
+      this.stats.refused++;
+      throw new GatewayError(503, `batch of ${inputs.length} is too large for CPU fallback within the time budget; retry when the off-box embedder is back`, Math.ceil((this.breaker.retryAfterMs() || 30_000) / 1000));
+    }
+    const v = await this.local.embed(inputs);
+    this.stats.cpuCalls++; this.stats.cpuInputs += inputs.length;
+    return { vectors: v.map(l2), backend: "cpu" };
+  }
+
+  health() {
+    return {
+      remote: this.remote ? { host: this.remote.host, via: this.remote.via, tls: this.remote.tls, model: this.remote.model, incompatible: this.remoteIncompatible, breaker: this.breaker.snapshot() } : null,
+      cpu: this.local ? { ready: !!this.local.ctx, msPerInput: Math.round(this.local.msPerInput) } : null,
+      fallback: this.fallback, dims: this.dims, stats: { ...this.stats },
+    };
+  }
+}
