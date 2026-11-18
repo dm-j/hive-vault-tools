@@ -89,3 +89,10 @@ test("git history lives outside the vault", () => {
   assert.ok(headFiles(root, gd).some((f) => f.endsWith("meta.md")));
   assert.equal(commitAll(root, gd, "again"), null);
 });
+
+test("the stored extension is sanitized so it is safe on every replica", () => {
+  const root = tmp();
+  const r = registerOriginal(root, inbox(root, "w", "weird.PDF:x", "data\n"));
+  assert.match(r.dir, /-weird$/);
+  assert.ok(fs.readdirSync(path.join(root, r.dir)).some((f) => /^original\.[a-z0-9.]*$/.test(f)));
+});

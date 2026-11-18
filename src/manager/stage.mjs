@@ -17,11 +17,15 @@ export function checkPagePath(rel) {
   if (!rel.startsWith("Knowledge/")) return "path must be under Knowledge/";
   if (rel.startsWith("Knowledge/_Archive/")) return "Knowledge/_Archive is managed by archive operations, not by compile";
   if (CODE_OWNED.has(rel)) return `${rel} is managed by code`;
+  if (rel.length > 200) return "path too long (Windows limits full paths to about 260 characters)";
   const parts = rel.split("/");
   for (const p of parts) {
     if (!p || p === "." || p === ".." || p.startsWith(".")) return "invalid path segment";
     if (p.length > 90) return "path segment too long";
     if (/[\\:*?"<>|#^\[\]\u0000-\u001f]/.test(p)) return `unsafe character in "${p}"`;
+    // The vault is replicated to Windows machines: names must be valid there too.
+    if (/[. ]$/.test(p)) return `"${p}" ends in a dot or space (not allowed on Windows)`;
+    if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i.test(p)) return `"${p}" is a reserved device name on Windows`;
   }
   return null;
 }
@@ -51,6 +55,9 @@ export class Stage {
     const bad = checkPagePath(rel); if (bad) throw new Error(bad);
     if (!KINDS.includes(kind)) throw new Error(`kind must be one of ${KINDS.join(", ")}`);
     if (this.current(rel) != null) throw new Error(`${rel} already exists; use update_page`);
+    // Windows and macOS treat names that differ only by case as the same file, and Syncthing would raise conflicts.
+    const clash = this.vault.index().byPath.get(rel.toLowerCase().replace(/\.md$/, ""));
+    if (clash) throw new Error(`${rel} differs only by letter case from existing ${clash.rel}; update that page instead`);
     if (path.basename(rel, ".md") !== title) throw new Error(`file name must equal the title ("${title}.md")`);
     if (this.touched.size >= LIMITS.pages) throw new Error(`at most ${LIMITS.pages} pages per ingest`);
     for (const name of [title, ...aliases]) {

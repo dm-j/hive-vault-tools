@@ -121,7 +121,7 @@ export function registerOriginal(vaultRoot, inboxAbs, { now = new Date(), captur
   const ym = iso.slice(0, 7).split("-");
   const dirName = `${h8}-${slugify(name)}`;
   const dirAbs = path.join(root, "Originals", ym[0], ym[1], dirName);
-  const ext = path.extname(name).toLowerCase();
+  const ext = path.extname(name).toLowerCase().replace(/[^a-z0-9.]/g, "").slice(0, 12);   // safe on every replica
   const originalFile = `original${ext}`;
   if (!fs.existsSync(path.join(dirAbs, originalFile))) {
     const tmp = path.join(root, "Originals", `.tmp-${h8}-${process.pid}`);

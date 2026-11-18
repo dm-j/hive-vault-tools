@@ -89,3 +89,18 @@ test("appending does not leave runs of blank lines", () => {
   stage.create({ path: "Knowledge/Topics/Tidy.md", kind: "topic", title: "Tidy", body: `One. ${cite(1)}\n\n\n\nTwo. ${cite(2)}\n` });
   assert.doesNotMatch(vault.overlay.get("Knowledge/Topics/Tidy.md"), /\n{3,}/);
 });
+
+test("names must be valid on Windows too: reserved names, trailing dot/space, long paths, case-only clashes", () => {
+  for (const bad of ["Knowledge/Topics/CON.md", "Knowledge/Topics/nul.txt.md", "Knowledge/Topics/COM1.md", "Knowledge/Topics/Lpt9.md",
+                     "Knowledge/Trailing./A.md", "Knowledge/Trailing /A.md", "Knowledge/" + "x/".repeat(110) + "A.md"])
+    assert.notEqual(checkPagePath(bad), null, bad);
+  for (const ok of ["Knowledge/Topics/Console.md", "Knowledge/Topics/Aux Cable.md", "Knowledge/Topics/Com port.md", "Knowledge/Topics/Trailing .md"]) assert.equal(checkPagePath(ok), null, ok);
+});
+
+test("a page whose name differs only by letter case from an existing one is refused", () => {
+  const { stage, cite, root } = setup();
+  stage.create({ path: "Knowledge/Topics/Dr Chen.md", kind: "topic", title: "Dr Chen", body: `Fact. ${cite(1)}\n` });
+  stage.apply();
+  const st2 = new Stage(new Vault(root), { sourceDir: stage.sourceDir, sourceId: stage.sourceId });
+  assert.throws(() => st2.create({ path: "Knowledge/Topics/dr chen.md", kind: "topic", title: "dr chen", body: "x" }), /differs only by letter case/);
+});
