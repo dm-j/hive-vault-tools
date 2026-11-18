@@ -44,6 +44,24 @@ test("happy path with a scripted compile: original kept, page written and cited,
   assert.match(fs.readFileSync(path.join(root, "Knowledge/log.md"), "utf8"), /ingest [0-9a-f]{8} -> \[\[Scan\]\]/);
   assert.equal(new Vault(root).readLink(`[[${r.dir}/meta#^p1]]`).text, "Dr Chen moved the scan to 4 December.");
   assert.ok(headFiles(root, gd).includes("Knowledge/Topics/Scan.md"));
+  // the generated catalogue lists the new page with a one-line description, and is itself readable by wikilink
+  const idx = fs.readFileSync(path.join(root, "Knowledge/index.md"), "utf8");
+  assert.match(idx, /## Topics\n- \[\[Scan\]\] — Moved to 4 December\./);
+  assert.equal(new Vault(root).readLink("[[index]]").ok, true);
+  assert.ok(headFiles(root, gd).includes("Knowledge/index.md"));
+});
+
+test("index is code-owned: staged edits to it are refused; archived pages are left out; output is stable", async () => {
+  const { Stage } = await import("../src/manager/stage.mjs");
+  const { buildIndexText } = await import("../src/manager/index.mjs");
+  const root = tmp(), gd = tmp();
+  initVault(root, gd);
+  const st = new Stage(new Vault(root), { sourceDir: "x", sourceId: "y" });
+  assert.throws(() => st.update({ path: "Knowledge/index.md", old: "", new: "x" }), /managed by code/);
+  fs.mkdirSync(path.join(root, "Knowledge/_Archive"), { recursive: true });
+  fs.writeFileSync(path.join(root, "Knowledge/_Archive/Gone.md"), "---\nid: g\ntitle: Gone\nstatus: archived\nkind: topic\n---\nold\n");
+  assert.doesNotMatch(buildIndexText(root), /Gone/);
+  assert.equal(buildIndexText(root), buildIndexText(root));
 });
 
 test("failed compile: original kept, nothing compiled, question queued, state recorded", async () => {
@@ -81,4 +99,14 @@ test("no-knowledge submit is recorded as skipped; sweep finds stable files only"
   assert.deepEqual(sweepInbox(root), []); // just written: not yet stable
   const old = new Date(Date.now() - 60000); fs.utimesSync(fresh, old, old);
   assert.deepEqual(sweepInbox(root), [fresh]);
+});
+
+test("index descriptions drop citations but keep entity names", async () => {
+  const { buildIndexText } = await import("../src/manager/index.mjs");
+  const root = tmp(), gd = tmp();
+  initVault(root, gd);
+  fs.mkdirSync(path.join(root, "Knowledge/Entities/People"), { recursive: true });
+  fs.writeFileSync(path.join(root, "Knowledge/Entities/People/Dr Chen.md"),
+    "---\nid: e1\nkind: entity\ntitle: Dr Chen\nstatus: active\n---\nConsultant at [[Riverside Clinic|the clinic]] and [[Elm Street]]. (CERTAIN) [[Originals/2026/11/ab12cd34-x/meta#^p1]]\n");
+  assert.match(buildIndexText(root), /- \[\[Dr Chen\]\] — Consultant at the clinic and Elm Street\.$/m);
 });

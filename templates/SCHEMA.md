@@ -7,7 +7,7 @@ These rules are read by the Vault Manager on every run. They describe what the c
 - `Knowledge/Topics/<Name>.md` — subjects, events, plans, decisions.
 - `Knowledge/Projects/<Name>.md` — ongoing efforts with a goal.
 - File name equals the page title. Titles are the natural name ("Dr Sarah Chen", "Riverside Clinic", "Lisbon trip"). Use aliases for other names.
-- `index.md` and `log.md` are maintained by code; do not edit them. `SCHEMA.md` is this file.
+- `index.md` (a generated catalogue of pages) and `log.md` are maintained by code; do not edit them. `SCHEMA.md` is this file.
 
 ## Pages
 - One page per entity/topic. Search first; update the existing page instead of making a near-duplicate.

@@ -6,6 +6,7 @@ import { registerOriginal, isStable, repairOrphans } from "./ingest.mjs";
 import { Stage } from "./stage.mjs";
 import { patchMeta, renderFrontmatter, writeAtomic } from "./fm.mjs";
 import { ensureRepo, commitAll } from "./git.mjs";
+import { writeIndex } from "./index.mjs";
 
 const here = path.dirname(new URL(import.meta.url).pathname);
 const iso = (d) => d.toISOString().replace(/\.\d+Z$/, "Z");
@@ -14,8 +15,8 @@ export function initVault(vaultRoot, gitDir) {
   for (const d of ["00-Inbox", "Journal/Transcripts", "Journal/Digests/Daily", "Originals", "Knowledge/Entities", "Knowledge/Topics", "Knowledge/Projects", "Registry/Questions"]) fs.mkdirSync(path.join(vaultRoot, d), { recursive: true });
   const put = (rel, text) => { const a = path.join(vaultRoot, rel); if (!fs.existsSync(a)) writeAtomic(a, text); };
   put("Knowledge/SCHEMA.md", fs.readFileSync(path.join(here, "../../templates/SCHEMA.md"), "utf8"));
-  put("Knowledge/index.md", renderFrontmatter({ id: "idx-root", kind: "topic", title: "index", status: "active", sources: ["init"] }) + "# Index\n\nCatalogue of compiled knowledge (maintained by the Vault Manager).\n");
   put("Knowledge/log.md", "# Log\n\nAppend-only record of ingests and changes (maintained by code).\n\n");
+  writeIndex(vaultRoot);
   ensureRepo(vaultRoot, gitDir);
   return commitAll(vaultRoot, gitDir, "init vault");
 }
@@ -72,6 +73,7 @@ export async function ingestFile(vaultRoot, inboxAbs, { gitDir, compile, now = n
   appendLog(root, `- ${iso(now)} ingest ${reg.h8} -> ${written.length ? names : "(no knowledge: " + res.noKnowledgeReason + ")"}`);
   let q = null;
   if (res.questions?.length) q = writeQuestion(root, reg.h8, reg.dir, now, "Raised by the compile step:", res.questions);
+  if (written.length) writeIndex(root);
   const c = commitAll(root, gitDir, `compile ${reg.h8}: ${written.length} page(s)`);
   return { status: written.length ? "compiled" : "skipped", dir: reg.dir, pages: written, question: q, commit: c, toolCalls: res.toolCalls, submits: res.submits, ms: Date.now() - started };
 }

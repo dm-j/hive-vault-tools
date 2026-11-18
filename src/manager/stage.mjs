@@ -9,7 +9,7 @@ import { renderFrontmatter, splitDoc, writeAtomic } from "./fm.mjs";
 export const KINDS = ["entity", "topic", "project", "disambiguation"];
 export const STATUSES = ["active", "superseded", "invalidated", "archived"];
 export const LIMITS = { pages: 12, pageChars: 20000 };
-const CODE_OWNED = new Set(["Knowledge/SCHEMA.md", "Knowledge/log.md"]);
+const CODE_OWNED = new Set(["Knowledge/SCHEMA.md", "Knowledge/log.md", "Knowledge/index.md"]);
 const SECRET = /(sk-[A-Za-z0-9_-]{20,})|(AKIA[0-9A-Z]{16})|(-----BEGIN [A-Z ]*PRIVATE KEY-----)|(\b(password|passwd|api[_ -]?key|secret)\b\s*[:=]\s*\S{6,})/i;
 
 export function checkPagePath(rel) {
