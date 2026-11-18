@@ -57,6 +57,21 @@ message; follow-ups into a warm query resend only what is new; a warm query is d
 - **P5 Deploy**: container dependency pin, image rebuild, `hive` branch release, Ansible pin, a trial agent on nanotest (Computation-like first, then a
   conversational one).
 
+## 4a. Numbers and invariants (David, 2026-11-18)
+
+- The briefer's cue is the last **5** turns (configurable) and the last **3** stored briefings, interleaved, oldest first, then the new message.
+- The responder's tail is **12**, growing to **24**, resetting to 12 when the cache estimate expires or at 24. Never below the cue.
+- **The responder must see everything the briefer assumed visible, plus the new briefing.** The briefer does not repeat what is in its cue, so the
+  responder shows the last 3 stored briefings **plus the new one: 4**, not 3 including the new one (the old fork's shared cap of 3 including the
+  new one left the oldest briefing visible to the briefer and invisible to the responder, so its content was never said twice). The same holds
+  for turns: n >= cue, and a size cut never goes below the cue or drops a briefing (protected by default).
+- Everything is oldest first, which is what makes the prefix comparable from turn to turn. The newest briefing is the last entry before the new
+  message, not a leading block: a block that changed every turn would break the cached prefix for everything after it.
+- Retention, measured (20-exchange simulation, share of the variable part of each request that is a byte-identical prefix of the previous one;
+  the fixed system and tools prefix is reused in both): `count` (last 3 + new) 43% overall, because the oldest briefing leaves from the middle of the
+  tail each turn; `window` (briefings since the window start, never fewer than 3 + new) 76%, at the cost of more briefings in the tail (up to one per
+  exchange in the window). `count` is the specified rule and the default; `window` is a one-line switch, better when cached input is cheap.
+
 ## 4b. Lumen's model
 
 Lumen runs on `role/conversational-agent`, a PrefixRouter alias for Ollama Cloud's Gemma 4 31B (`gemma4:31b-cloud`, `cacheTtlMs: 180000`).
