@@ -64,6 +64,19 @@ So for her: the cache probe is the TTL probe (3 minutes; the router's `ttl` answ
 there is no price cliff, and `coldCutUnits` is optional (set it only if cold fills prove dear). Built: `container/agent-runner/src/projected/`
 in hive-nanoclaw (`hive` branch), 22 tests.
 
+## 4c. P1 de-risk findings (2026-11-18, Bun 1.3.0, `@earendil-works/pi-coding-agent` 1.5.2)
+
+A real Pi session runs under Bun, the container runtime: it posted to `/v1/messages?beta=true`, streamed a reply from a fake
+Anthropic-style server, and emitted its events (`agent_start` ... `agent_settled`). Findings that shape the provider:
+- **Router cache keying works.** `models.json` provider `headers` are sent on every request, so `x-session-id` and `x-agent-group` reach
+  PrefixRouter. Pi does not send them by default; the provider must.
+- **Pi sets `cache_control` itself** on the system and user blocks, so the provider's prompt cache is used without extra work.
+- **Pi appends `<cwd>` to the system prompt** (deterministic, but part of the prefix: keep the working directory fixed).
+- **Footprint.** Installing the SDK adds 122 packages, about 150 MB, to the agent image (`pi-agent-core` + `pi-ai` alone: 87 packages, 98 MB;
+  the saving is small, so the full SDK with its session and tool machinery stays). The agent-runner has no supply-chain age gate, so the version is
+  pinned exactly and the lockfile committed; two postinstall scripts are blocked and unneeded.
+- Still to prove: tool calls through registered MCP tools, `abort()`, and error classification, with a scripted model, in P1 proper.
+
 ## 5. Open questions
 
 - **Values**: N for the tail (old responder 12, compiler lane separate), briefing history cap, the deadline, and the responder model (role/conversational-agent).
