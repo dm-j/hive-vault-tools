@@ -93,6 +93,24 @@ Rules that make it safe to run unattended:
   built only when every sealed day in its period has a daily digest (or is recorded as empty). That avoids rollups that are
   immediately followed by "late arrivals" sections.
 
+### Schedule (decided, operator, 2026-11-19)
+* **Digest jobs** start at **04:07 local time plus a random 0 to 10 minutes** (fresh each night), so deployments and agents do not hit
+  a provider at the same moment. In one run, per writer: the day's daily digest (the oldest and the newest undigested day), then the
+  weekly section for it, and, only when the period is now complete, the week into its month, the month into its quarter, the quarter
+  into its year.
+* **Entity creation** starts at **05:07 local time** (same jitter), after the digests have finished, so the blind links it counts and
+  the evidence around them are the freshly written ones, and new entity pages exist before the morning's conversations.
+* **The clock is the earliest start, not the guarantee.** The entity job starts only when the ledger shows tonight's digest jobs
+  finished; if they have not, it waits and retries (every few minutes) until a cut-off (say 08:00), then skips the night and the next
+  night's run catches up. A host that was down at 04:07 runs the missed jobs at start-up, with the same small jitter.
+* **Time zone**: the deployment's configured zone (the same one the transcripts use). 04:07 exists on every day in every zone with
+  daylight saving (transitions are at 01:00 to 03:00), so there is no skipped or repeated slot.
+* **Provider load**: 04:07 to 05:07 Central is outside the providers' known peak windows (the router's schedule example puts DeepSeek's
+  peak at 12:00 to 18:00 UTC on weekdays, which is 06:00 to 12:00 local in winter). The model route is the manager's (`role/cheap-worker`).
+* **Config** (per deployment, defaults shown): `digest_time: "04:07"`, `entities_time: "05:07"`, `jitter_minutes: 10`,
+  `entities_cutoff: "08:00"`. The manager's pause switch still stops all of it. `hive verify` asserts that the ledger's last
+  completed run is under about 26 hours old once the manager is un-paused.
+
 ## 4. Links, blind links and entities
 
 * **Linking happens when a digest is written**, because digests are write-once: the digest job is given the alias index and links
