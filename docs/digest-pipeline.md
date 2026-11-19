@@ -107,6 +107,13 @@ Rules that make it safe to run unattended:
   or alias), so duplicates are not the worry. The worry is what happens afterwards: a page that exists is retrieved more, so cited
   more, so linked more, which strengthens it further (section 13b). That is handled at retrieval (saturation tracking) and by the
   growth-rate check below. The choice of WHICH blind link becomes a page first is the smaller, one-time part:
+* **Entity creation rule (decided, operator, 2026-11-19).** Each night, every candidate that has **at least three blind links in total**
+  (global count across the vault's digests) becomes an entity. If no candidate reaches three, **one entity is created, picked at
+  random from the outstanding blind links**, so the set of entities keeps growing and rare links are not starved. The entity is
+  written from the information in and around the places it is mentioned: the evidence is the surrounding text of each mention,
+  every statement cited to its source block, nothing from outside the vault. Open: a safety cap per night (see below), because the
+  first nights over the imported vault could qualify hundreds of links at once.
+* *Superseded proposal (kept for the reasoning):* ranking by distinct days with N=3 or M=2 writers and a nightly cap of 1 to 3.
 * **Ranking is by distinct days, not raw count** (initial threshold N=3 distinct days or M=2 writers, section 7), with a cap per night
   (say 1 to 3). Reason: the most-linked thing is exactly what tends to become a strange attractor (section 13b): a page that exists is
   retrieved more, cited more, and so linked more. Counting distinct days stops one noisy day from winning; the cap bounds the damage;
@@ -142,12 +149,12 @@ hyphens, up to 64 characters). Migration: the two existing files named `lumen.md
 ## 6. Decisions
 
 Decided: quarters; the Thursday rule; oldest and newest undigested day per run; import the old records as the base; ambiguity resolved
-by the user through the conversational agent; writer ids as in 5b.
+by the user through the conversational agent; writer ids as in 5b; entity creation at three or more blind links in total, else one random.
 
 Still open:
 1. The folder map in section 2 (the vault's current numbering stays; the proposal adds quarterly and yearly numbers, a system folder
    for originals, knowledge, registry and seals, and moves transcripts under `20-Daily`), and doing the move now.
-2. Entity creation threshold (3 distinct days or 2 writers) and the per-night cap.
+2. A safety cap on entities created per night (the decided rule has none), mainly for the first nights over the imported vault.
 
 ## 7. Build order
 
