@@ -139,3 +139,28 @@ The `brief_request` host action answers `forbidden` for a group that is not proj
 next turn simply asks again with a newer cue. Revisit if timeouts turn out to be common.
 
 **Not yet**: external MCP servers; images and attachments in turns (text only); the transcript sidecar; a Lumen-style recall tool.
+
+## Attention file (requirement from the operator, 2026-11-19; not built)
+
+Agent memory also includes, in the vault, an **attention file for each projected session instance** with tools to edit or replace it. Lumen
+uses it a great deal for continuity. Its contents are injected into the context **just before the literal tail** (after the system prompt
+and the briefings). Three bands of bullet-point subjects: **Now** (at most 2), **Soon** (at most 3), **Back Burner** (at most 4). Her tools
+add, edit and delete subjects.
+
+Design decisions proposed (to confirm when it is built):
+* **Where and who writes**: a vault role `attention` (folder from the roles map), one file per writer id (`<attention>/<writer-id>.md`). The
+  agent never writes the vault directly: a small host-side service owns that one folder (the transcript sidecar's pattern: one writable mount,
+  no network, a Unix socket the agent's tools call, like the Seeker's). The service, not the model, enforces the caps and the format.
+* **Format** (the file is the source of truth, readable and editable in Obsidian; the service re-reads it on every operation):
+  front matter (`kind: attention`, `instance`), then `## Now`, `## Soon`, `## Back Burner`, each a list of one-line subjects (a length cap),
+  every bullet carrying a service-generated block id (`^a-xxxx`) so tools and `read_wiki_path` address a subject stably.
+* **Tools** (Pi tools, like `ncl`): `attention_show`, `attention_add(band, subject)`, `attention_edit(id, subject)`,
+  `attention_delete(id)`, `attention_replace(whole file)` (atomic reshuffles and moves between full bands; validated as a whole). An add to
+  a full band is refused with the band's current subjects, so the agent decides what to drop; nothing is evicted silently.
+* **Injection**: the Pi provider reads the file at each wake and renders it deterministically (byte-stable) between the briefings and the tail,
+  in `> ` quote blocks marked as the agent's own notes (they may hold text derived from untrusted messages). An edit during a turn takes
+  effect on the next turn. Because it sits before the tail, an edit breaks the cache from that point on; edits are infrequent.
+* **Human edits** (Syncthing, Obsidian) are allowed. A file that no longer validates is not injected; the last valid version is used and the
+  problem is logged and shown to the agent. Previous versions are kept by the service (`History/`), cheap and append only.
+* **Open**: whether "session instance" means the agent (one file per writer id, shared by all its conversations; the proposal) or one file per
+  conversation.
