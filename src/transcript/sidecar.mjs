@@ -60,6 +60,11 @@ function parse(content) {
     return {};
   }
 }
+/** The optional subject: a 2 to 5 word label the agent (or an email-like channel) attaches, kept only as a search cue. One line, no asterisks, short. */
+const subjectOf = (c) => {
+  const s = cleanName(typeof c.subject === "string" ? c.subject : "", "");
+  return s ? s.slice(0, 100).trim() : undefined;
+};
 const textOf = (c) => String(c.text ?? c.message ?? c.prompt ?? "").trim();
 
 /** The full id of another agent in this deployment: `<idPrefix>-<its name>` (server and deployment user are shared). Absent without a prefix. */
@@ -92,10 +97,10 @@ export function inboundRecord(row, ctx) {
   if (row.channel_type === "agent") {
     const dest = ctx.destinations.find((d) => d.agent_group_id && d.agent_group_id === row.platform_id);
     const from = cleanName(name(dest?.display_name ?? c.sender), "Agent");
-    return { from, fromId: peerId(ctx, from), to: ctx.agentName, toId: ctx.agentId, ts: row.timestamp, body, conv: { channelType: "agent", platformId: row.platform_id, peer: from } };
+    return { from, fromId: peerId(ctx, from), to: ctx.agentName, toId: ctx.agentId, ts: row.timestamp, body, subject: subjectOf(c), conv: { channelType: "agent", platformId: row.platform_id, peer: from } };
   }
   const sender = c.sender || c.author?.fullName || c.author?.userName || "Unknown";
-  return { from: cleanName(name(sender), "Unknown"), ts: row.timestamp, body, conv: { channelType: row.channel_type, platformId: row.platform_id } };
+  return { from: cleanName(name(sender), "Unknown"), ts: row.timestamp, body, subject: subjectOf(c), conv: { channelType: row.channel_type, platformId: row.platform_id } };
 }
 
 /** One outbound row as a record, or null. */
@@ -107,7 +112,7 @@ export function outboundRecord(row, ctx) {
   const dest = ctx.destinations.find((d) => (d.agent_group_id ? d.agent_group_id === row.platform_id : d.channel_type === row.channel_type && d.platform_id === row.platform_id));
   const label = dest?.display_name ?? dest?.name ?? row.channel_type;
   const to = label ? cleanName(ctx.names[label] ?? label, undefined) : undefined;
-  return { from: ctx.agentName, fromId: ctx.agentId, to, toId: to && dest?.agent_group_id ? peerId(ctx, to) : undefined, ts: row.timestamp, body, conv: dest?.agent_group_id ? { channelType: "agent", platformId: row.platform_id, peer: to } : { channelType: row.channel_type, platformId: row.platform_id } };
+  return { from: ctx.agentName, fromId: ctx.agentId, to, toId: to && dest?.agent_group_id ? peerId(ctx, to) : undefined, ts: row.timestamp, body, subject: subjectOf(c), conv: dest?.agent_group_id ? { channelType: "agent", platformId: row.platform_id, peer: to } : { channelType: row.channel_type, platformId: row.platform_id } };
 }
 
 function openRo(file) {

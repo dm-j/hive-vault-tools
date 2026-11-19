@@ -289,3 +289,21 @@ test("conversation config is validated", () => {
   assert.throws(() => validateConfig({ ...base, conversations: [ok, { ...ok, name: "other" }] }), /declared twice/);
   assert.throws(() => validateConfig({ ...base, recordChannels: "cli" }), /recordChannels/);
 });
+
+test("subjects: a label on a message is kept on its header, cleaned to one short line; absent means none", () => {
+  const w = world();
+  const s = w.session("ag-lumen", "sess-1");
+  s.inbound(2, "2026-11-19T04:00:00Z", { text: "my message", sender: "cli" });
+  s.outbound(3, "2026-11-19T04:00:05Z", { text: "an answer", subject: "Dentist appointment" });
+  s.outbound(4, "2026-11-19T04:00:06Z", { text: "another", subject: "**Bold**\nmulti line " + "x".repeat(200) });
+  s.outbound(5, "2026-11-19T04:00:07Z", { text: "no subject here", subject: "   " });
+  s.close();
+  syncAll(w.cfg, loadState(path.join(w.cfg.stateDir, "state.json")));
+  const text = read(w.cfg, "Journal/Transcripts/2026/11/18/lumen/cli-local.md");
+  assert.match(text, /> \*\*Lumen \(lumen\) → DMJ - 2026-11-18T22:00:05-06:00\*\* Dentist appointment\n/);
+  const { blocks } = parseTranscript(text);
+  assert.equal(blocks[0].subject, undefined);                       // the human's message has none
+  assert.equal(blocks[1].subject, "Dentist appointment");
+  assert.ok(blocks[2].subject.length <= 100 && !/[*\n]/.test(blocks[2].subject) && blocks[2].subject.startsWith("Bold multi line"));
+  assert.equal(blocks[3].subject, undefined);
+});

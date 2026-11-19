@@ -173,7 +173,10 @@ through the existing producer (`src/transcript.mjs`). No NanoClaw patch, no mode
   per group (config, never the agent), one file per conversation. A conversation is a messaging group, named in config (`conversations`) or
   derived (`telegram-<id>`); agent traffic is `agent-<peer>`. It is recorded only if declared `record: true`, or its channel type is in
   `recordChannels` (default `cli`, `agent`); anything else is skipped and its cursor moves on, so declaring a conversation later never
-  reaches back. hive-infra declares the DMs it finds and nothing else. The
+  reaches back. hive-infra declares the DMs it finds and nothing else.
+* **Subjects** (v0.6.3): if a message's content carries `subject` (the old fork's agents label every outgoing message with 2 to 5 words,
+  kept only as a search cue), the sidecar writes it on the header, cleaned to one short line. The Hive fork's agent runner does not emit one yet
+  (port: prompt line, `<message subject>` parsing, `send_message` parameter; a separate `hive-v` release). The
   producer is idempotent on identical content, so a lost cursor only costs time; the cursor (`state.json`, last `seq` per database
   per session) is advanced only after the records are written.
 * **Records**: chat messages only. A human's message has no recipient; the agent's message is `Agent (full-agent-id) → Destination`;
