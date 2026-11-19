@@ -1,5 +1,9 @@
 # Digest pipeline and configurable vault folders (design, 2026-11-19; nothing here is built)
 
+Decisions recorded 2026-11-19 (operator): quarters instead of seasons; ISO weeks with the Thursday rule; each digest run takes the
+oldest and the newest undigested day; the old records are imported as the base; entity ambiguity is resolved by asking the user
+through a conversational agent; writer ids are `{server}-{deployment-user}-{agent}`. Marked **(decided)** below.
+
 Written after looking at the real layout of Lumen's vault (the test copy on nanotest, structure and counts only) and re-reading
 `vault-conventions-v0.md` sections 3, 6, 7, 8 and 13b. This note records what was agreed in conversation, where it differs from
 the v0 conventions, and the decisions still open. Build order: roles map first, then sealing, then digests, then entity jobs.
@@ -33,12 +37,12 @@ Every service asks the map where a role lives; nothing hardcodes `Journal/Transc
   mapped folder exists.
 * **Default map = the v0 layout**, so deployments that say nothing behave as designed. A map may only name relative paths inside the
   vault, no `..`, no overlap between roles that must be disjoint (checked at load).
-* **Roles**: `inbox`, `entities`, `daily` (digests), `transcripts`, `weekly`, `monthly`, `seasonal`, `yearly`, `archive`, plus the
+* **Roles**: `inbox`, `entities`, `daily` (digests), `transcripts`, `weekly`, `monthly`, `quarterly`, `yearly`, `archive`, plus the
   system roles `originals`, `knowledge`, `registry`, `seals`. Ownership (who may write) is attached to the role, not to a folder name,
   so `-readonly` suffixes become cosmetic.
 * Proposed map for nanotest (the numbers are yours to choose; `23-Yearly` and `99-Archive` are empty so renumbering is free):
   `inbox: 00-Inbox`, `entities: 10-Entities`, `transcripts: 20-Daily/Transcripts`, `daily: 20-Daily/Digests`, `weekly: 21-Weekly`,
-  `monthly: 22-Monthly`, `seasonal: 23-Seasonal`, `yearly: 24-Yearly`, `archive: 99-Archive`, and the system roles under one folder
+  `monthly: 22-Monthly`, `quarterly: 23-Quarterly`, `yearly: 24-Yearly`, `archive: 99-Archive`, and the system roles under one folder
   such as `90-System/{Originals,Knowledge,Registry,Seals}`.
 * **Moving the transcripts**: the sidecar currently writes `Journal/Transcripts` (12 blocks, nothing cites them). Doing the move
   before any digest cites a block is the cheapest moment; after that, citations pin the path. The sidecar needs the map (its writable
@@ -51,8 +55,8 @@ transcripts (local day, sealed after midnight + grace)
    -> daily digest, per writer                      (producer job, write-once)
    -> a section per day in the open weekly digest   (manager, write-once sections)
    -> on week completion: the week's digest becomes a section of its month   (manager)
-   -> on month completion: a section of its season  (manager)   [seasonal level, proposed]
-   -> on season completion: a section of the year   (manager)
+   -> on month completion: a section of its quarter (manager)   (decided: calendar quarters, 2026-Q1 = January to March inclusive)
+   -> on quarter completion: a section of the year  (manager)
 ```
 
 Rules that make it safe to run unattended:
@@ -72,12 +76,22 @@ Rules that make it safe to run unattended:
   role folders and never under `transcripts` or `originals`.
 * **Briefings are never input** (they are not in the transcripts; section 13b, requirement 2).
 
-### Calendar rules to settle once and write down
-* **Week to month.** An ISO week (Monday start, as the old vault names them: `WeekBeginning-YYYY-MM-DD`) belongs to the month that
-  contains its **Thursday**, so a straddling week lands in exactly one month. The same rule picks the ISO year.
-* **Seasons.** Meteorological, so they nest exactly in months: winter Dec-Feb, spring Mar-May, summer Jun-Aug, autumn Sep-Nov
-  (northern hemisphere, the start months configurable). Quarters are the neutral alternative; seasons read more naturally for a
-  personal memory.
+### Calendar rules (decided)
+* **Weeks.** ISO 8601 weeks (Monday start; the old vault's `WeekBeginning-YYYY-MM-DD` names match). A week belongs to the month that
+  contains its **Thursday**. Provenance, honestly: ISO 8601 itself defines week 1 of a year as the week containing that year's first
+  Thursday, which is how it decides which year a week belongs to (at least four of its seven days fall in that year). The standard
+  does not assign weeks to months; using the Thursday for months is the same principle applied one level down, so a straddling week
+  goes to exactly one month and always has at least four of its days there.
+* **Quarters.** Calendar quarters: `2026-Q1` is January to March inclusive, Q2 April to June, Q3 July to September, Q4 October to
+  December. Months nest exactly in quarters and quarters in years.
+* **Which day a job takes (decided).** Each digest run, per writer, takes the **oldest undigested day and the newest undigested
+  day**. Normally they are the same day, so it does one. After an outage or a backlog, the newest day is still digested at once
+  (the present stays current) and the oldest is drained one per night, so a backlog is caught up over time without one agent
+  producing a burst of writes for Syncthing to replicate. Bulk backfill (for example re-digesting the old transcripts) is a separate
+  explicit operator action with its own rate limit.
+* **Rollups wait for completeness, not for the calendar.** Because a backlog drains from the old end, a weekly or monthly digest is
+  built only when every sealed day in its period has a daily digest (or is recorded as empty). That avoids rollups that are
+  immediately followed by "late arrivals" sections.
 
 ## 4. Links, blind links and entities
 
@@ -89,27 +103,51 @@ Rules that make it safe to run unattended:
 * **The nightly entity scan (manager)** reads only sections sealed since its cursor, groups dangling links by normalised name and by
   the text around them, and decides: create an entity, attach as an alias (redirect stub), or leave dangling. It creates from the
   evidence (cited statements), never from the digest wording alone.
+* **The attractor risk is reinforcement, not re-creation.** Once an entity exists nothing creates it again (the page is found by title
+  or alias), so duplicates are not the worry. The worry is what happens afterwards: a page that exists is retrieved more, so cited
+  more, so linked more, which strengthens it further (section 13b). That is handled at retrieval (saturation tracking) and by the
+  growth-rate check below. The choice of WHICH blind link becomes a page first is the smaller, one-time part:
 * **Ranking is by distinct days, not raw count** (initial threshold N=3 distinct days or M=2 writers, section 7), with a cap per night
   (say 1 to 3). Reason: the most-linked thing is exactly what tends to become a strange attractor (section 13b): a page that exists is
   retrieved more, cited more, and so linked more. Counting distinct days stops one noisy day from winning; the cap bounds the damage;
   `Registry/Curation.md` suppressions (not built) veto concepts a human has retired; the attractor check (growth rate of inbound links)
   flags a page that grows abnormally fast.
-* Generic nouns and unresolved name clashes go to `Registry/Questions/` for a human, not into an entity.
+* **Entity ambiguity is resolved by asking the user through a conversational agent (decided).** The manager does not guess between two
+  Johns or decide whether a generic noun is an entity: it writes a question to `Registry/Questions/` and the conversational agent
+  (Lumen) puts it to the user in conversation and brings back a ruling. The ruling is durable (`Registry/Resolutions`) and should cite
+  the transcript block where the user answered, so it is evidence and not an agent's say-so. Open design: the path from the manager to
+  the agent (a drop that a NanoClaw module turns into a message in her session) and back (the answer is already in the next sealed
+  transcript, so the manager can find the block and record the ruling the next night).
 
-## 5. Existing content
+## 5. Existing content (decided: import as the base)
 
 The test vault already holds 291 entity notes, old daily transcripts (172 files), 32 weekly and 7 monthly digests, 25 images and 15
-PDFs. Options (decision open): (a) **import as evidence**: legacy originals with `source_kind: legacy-import`, the manager compiles
-new pages and digests from them; the new pipeline's first sealed day is the cutover. (b) **adopt in place**: register the existing
-entity notes in the alias index as human-owned pages (the manager links to them and never rewrites them), keep old digests as
-read-only history, and start new digests at the cutover. The old transcripts could later be re-digested for continuity.
+PDFs. These are **imported as evidence** (legacy originals, `source_kind: legacy-import`, paths and timestamps kept in provenance) and
+used as the base for the new system; the first sealed day of the new pipeline is the cutover. The point of importing is to find where
+the system reports friction, so friction is recorded as it appears (a running list in `Registry/Questions/` and in the discoveries
+log), not designed away in advance. The existing entity notes are the first thing to watch: they were written by hand and by agents
+and are mutable, which the compiled-page model does not expect.
 
-## 6. Decisions needed from the operator
+## 5b. Writer ids (decided): `{server}-{deployment-user}-{agent}`
 
-1. Folder map: the proposal in section 2 (including moving `Journal/Transcripts` into `20-Daily/Transcripts` now).
-2. Existing content: import as evidence, or adopt in place (entities especially).
-3. Calendar rules: Thursday rule for weeks, meteorological seasons.
-4. Entity creation: distinct days (N=3), cap per night, and who resolves ambiguities.
+The transcript file, digest files and every citation carry a writer id of the form `{server-name}-{deployment-linux-user}-{agent}`,
+for example `hive-nanotest-lumen`. It says where a transcript came from, and it never labels an instance as primary, copy or clone:
+several deployments may run the same agent, and an agent that read "lumen-2" or "lumen-replica" in a citation might conclude it is
+not the real one (some do, and are distressed by it). Every instance has the same shape and none is privileged. The name shown in the
+record header stays the agent's own (`Lumen → DMJ`). Derived by Ansible (`inventory_hostname`, the account name, the group's agent
+slug) so nobody types it; `verify` asserts it. The pattern already fits the producer's writer-id rule (lowercase letters, digits and
+hyphens, up to 64 characters). Migration: the two existing files named `lumen.md` are renamed together with the folder move
+(section 2), while nothing cites them.
+
+## 6. Decisions
+
+Decided: quarters; the Thursday rule; oldest and newest undigested day per run; import the old records as the base; ambiguity resolved
+by the user through the conversational agent; writer ids as in 5b.
+
+Still open:
+1. The folder map in section 2 (the vault's current numbering stays; the proposal adds quarterly and yearly numbers, a system folder
+   for originals, knowledge, registry and seals, and moves transcripts under `20-Daily`), and doing the move now.
+2. Entity creation threshold (3 distinct days or 2 writers) and the per-night cap.
 
 ## 7. Build order
 
