@@ -161,6 +161,32 @@ cheap-cached model such as DeepSeek can say "cut to N when cold" and Haiku "cut 
 Nothing here is built. Decisions still open: size-only first and prefix hashes later (recommended), and whether `coldCutUnits` is
 config or derived from the per-model price ratio in the ledger.
 
+
+## 3e. The transcript sidecar (built, v0.4.0)
+
+`src/transcript/` (`sidecar.mjs`, `daemon.mjs`) tails the enabled agent groups' session databases and appends transcript records
+through the existing producer (`src/transcript.mjs`). No NanoClaw patch, no model, no network.
+
+* **Reads** `inbound.db` (`messages_in`, `destinations`) and `outbound.db` (`messages_out`) of every session of each configured
+  group, read-only (`node:sqlite`, 2 s busy timeout). A database that is mid-write or half-written is retried on the next pass.
+* **Writes** `Journal/Transcripts/YYYY/MM/DD/<writer-id>.md` in the vault, one writer id per group (config, never the agent). The
+  producer is idempotent on identical content, so a lost cursor only costs time; the cursor (`state.json`, last `seq` per database
+  per session) is advanced only after the records are written.
+* **Records**: chat messages only. A human's message has no recipient; the agent's message is `Agent → Destination`; agent-to-agent
+  traffic carries both names. Local time with the UTC offset (config timezone). Full text, up to the producer's 64 KB limit.
+* **Not recorded**: tool calls, system rows (including briefing requests and responses), scheduled-task prompts, cross-session
+  echoes, attachments, and briefings. Briefings are derived content and must be marked as such before they are written (vault
+  conventions section 13b, requirement 2); until that exists they are left out, which is the safe side of the echo problem.
+* **Names**: `names` in the config maps a raw sender or destination to the name shown (`cli` to `DMJ`).
+* **Config** (`/state/config.json`, written by hive-infra from the deployment's declaration, never by an agent): `sessionsDir`,
+  `vaultRoot`, `stateDir`, `timezone`, `names`, `pollMs`, `groups: [{id, writer, agentName}]`. Group ids are resolved from folders at
+  apply time. Heartbeat: `/state/heartbeat.json` (counts, never text), asserted fresh by `hive verify`.
+* **Deployment**: a service of the vault-services stack, opt-in per deployment (`transcript: true`), no network at all, sessions
+  mounted read-only, and only `Journal/Transcripts` of the vault mounted writable.
+
+Capture is not recall. The Seeker and the search index exclude raw transcripts by design and cite digests. Until the sealing
+job and the daily digest exist, Lumen's long-term memory has the transcripts but cannot yet use them. That is the next piece.
+
 ## 4. Open questions
 
 - Hive UI versus the upstream dashboard skill for the per-deployment page (leaning: Hive UI, dashboard read-only).

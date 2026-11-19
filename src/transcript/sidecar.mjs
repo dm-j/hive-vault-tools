@@ -1,0 +1,207 @@
+// Transcript sidecar: turns NanoClaw session mailboxes into the vault's transcript files. Deterministic, no model, no network.
+//
+// It READS each enabled agent group's session databases (inbound.db: messages_in, destinations; outbound.db: messages_out)
+// read-only, and APPENDS one record per message through the transcript producer (src/transcript.mjs), which is idempotent on
+// identical content and never rewrites earlier text. What is recorded is the agent's own conversation, whoever it is with:
+//   a human's message          > **DMJ - <local time>**                (no recipient)
+//   the agent's message        > **Lumen → DMJ - <local time>**
+//   agent-to-agent traffic     > **Dispatcher → Lumen - <local time>**  (both names)
+// NOT recorded: tool calls, system rows, scheduled-task prompts, cross-session echoes (copies of other sessions' text, which
+// would be recorded twice), attachments (only text), briefings (derived content; see docs/vault-conventions-v0.md section 13b,
+// requirement 2: they must be marked derived before they are ever written, which this sidecar does not yet do).
+// Nothing here logs message text: counts and ids only.
+import fs from "node:fs";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { appendMessage } from "../transcript.mjs";
+
+const DIR_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const WRITER_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const BATCH = 500;
+const CHAT_KINDS = new Set(["chat", "chat-sdk"]);
+
+/** Local time with a UTC offset, as the transcript format requires: 2026-11-18T22:15:08-06:00. */
+export function localIso(utcIso, timeZone) {
+  const t = new Date(utcIso);
+  if (Number.isNaN(t.getTime())) throw new Error(`bad timestamp ${JSON.stringify(utcIso)}`);
+  const whole = Math.floor(t.getTime() / 1000) * 1000;
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-CA", { timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" })
+      .formatToParts(new Date(whole)).map((p) => [p.type, p.value]),
+  );
+  const asUtc = Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour, +parts.minute, +parts.second);
+  const offMin = Math.round((asUtc - whole) / 60000);
+  const sign = offMin < 0 ? "-" : "+";
+  const a = Math.abs(offMin);
+  const off = offMin === 0 && timeZone === "UTC" ? "Z" : `${sign}${String(Math.floor(a / 60)).padStart(2, "0")}:${String(a % 60).padStart(2, "0")}`;
+  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}${off}`;
+}
+
+/** A name that the record format accepts: one line, no asterisks, no separators. Falls back when nothing usable remains. */
+export function cleanName(raw, fallback) {
+  const s = String(raw ?? "").replace(/[\r\n*]+/g, " ").replace(/ → /g, " > ").replace(/ - (?=\d{4}-)/g, " ").replace(/\s+/g, " ").trim();
+  return s || fallback;
+}
+
+function parse(content) {
+  try {
+    const c = JSON.parse(content);
+    return c && typeof c === "object" ? c : {};
+  } catch {
+    return {};
+  }
+}
+const textOf = (c) => String(c.text ?? c.message ?? c.prompt ?? "").trim();
+
+/** One inbound row as a record, or null when it is not conversation. */
+export function inboundRecord(row, ctx) {
+  if (!CHAT_KINDS.has(row.kind) || row.channel_type === "session-echo") return null;
+  const c = parse(row.content);
+  const body = textOf(c);
+  if (!body) return null;
+  const name = (n) => ctx.names[n] ?? n;
+  if (row.channel_type === "agent") {
+    const dest = ctx.destinations.find((d) => d.agent_group_id && d.agent_group_id === row.platform_id);
+    return { from: cleanName(name(dest?.display_name ?? c.sender), "Agent"), to: ctx.agentName, ts: row.timestamp, body };
+  }
+  const sender = c.sender || c.author?.fullName || c.author?.userName || "Unknown";
+  return { from: cleanName(name(sender), "Unknown"), ts: row.timestamp, body };
+}
+
+/** One outbound row as a record, or null. */
+export function outboundRecord(row, ctx) {
+  if (!CHAT_KINDS.has(row.kind)) return null;
+  const c = parse(row.content);
+  const body = textOf(c);
+  if (!body) return null;
+  const dest = ctx.destinations.find((d) => (d.agent_group_id ? d.agent_group_id === row.platform_id : d.channel_type === row.channel_type && d.platform_id === row.platform_id));
+  const label = dest?.display_name ?? dest?.name ?? row.channel_type;
+  return { from: ctx.agentName, to: label ? cleanName(ctx.names[label] ?? label, undefined) : undefined, ts: row.timestamp, body };
+}
+
+function openRo(file) {
+  return new DatabaseSync(file, { readOnly: true, timeout: 2000 });
+}
+
+function isRegularFile(p) {
+  try {
+    return fs.lstatSync(p).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function safeSubdirs(parent) {
+  let names;
+  try { names = fs.readdirSync(parent); } catch { return []; }
+  return names.filter((n) => DIR_RE.test(n) && (() => { try { return fs.lstatSync(path.join(parent, n)).isDirectory(); } catch { return false; } })());
+}
+
+/**
+ * Record what is new in one session. `cursor` is {in, out}: the last seq already recorded from each database. Returns the new
+ * cursor and counts. A record the producer refuses (an invalid name, an empty body) is skipped and counted, not retried forever;
+ * an I/O failure throws and leaves the cursor where it was, so nothing is lost.
+ */
+export function syncSession({ sessionDir, group, cfg, cursor }) {
+  const inFile = path.join(sessionDir, "inbound.db");
+  const outFile = path.join(sessionDir, "outbound.db");
+  const result = { cursor: { in: cursor?.in ?? 0, out: cursor?.out ?? 0 }, appended: 0, duplicate: 0, skipped: 0 };
+  if (!isRegularFile(inFile) || !isRegularFile(outFile)) return result;
+
+  let destinations = [];
+  let inRows = [];
+  let outRows = [];
+  const dbIn = openRo(inFile);
+  try {
+    try { destinations = dbIn.prepare("select name, display_name, type, channel_type, platform_id, agent_group_id from destinations").all(); } catch { /* none yet */ }
+    inRows = dbIn.prepare("select id, seq, kind, timestamp, channel_type, platform_id, content from messages_in where seq > ? order by seq limit ?").all(result.cursor.in, BATCH);
+  } finally { dbIn.close(); }
+  const dbOut = openRo(outFile);
+  try {
+    outRows = dbOut.prepare("select id, seq, kind, timestamp, channel_type, platform_id, content from messages_out where seq > ? order by seq limit ?").all(result.cursor.out, BATCH);
+  } finally { dbOut.close(); }
+
+  const ctx = { agentName: cleanName(group.agentName, "Agent"), names: cfg.names ?? {}, destinations };
+  const items = [
+    ...inRows.map((r) => ({ side: "in", seq: r.seq, ts: r.timestamp, rec: inboundRecord(r, ctx) })),
+    ...outRows.map((r) => ({ side: "out", seq: r.seq, ts: r.timestamp, rec: outboundRecord(r, ctx) })),
+  ].sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : a.seq - b.seq));
+
+  for (const it of items) {
+    if (it.rec) {
+      let r;
+      try {
+        r = appendMessage(cfg.vaultRoot, { instance: group.writer, ...it.rec, ts: localIso(it.rec.ts, cfg.timezone) });
+      } catch (e) {
+        if (e && typeof e.code === "string") throw e;           // EACCES, ENOSPC, EROFS: stop, retry the whole batch later
+        result.skipped++;                                        // the record itself is not acceptable: do not retry it forever
+        r = null;
+      }
+      if (r?.status === "appended") result.appended++;
+      else if (r?.status === "duplicate") result.duplicate++;
+    }
+    if (it.side === "in") result.cursor.in = Math.max(result.cursor.in, it.seq);
+    else result.cursor.out = Math.max(result.cursor.out, it.seq);
+  }
+  // A full batch means there may be more; the caller polls again at once.
+  result.more = inRows.length === BATCH || outRows.length === BATCH;
+  return result;
+}
+
+/** All sessions of all enabled groups, once. State is {sessions: {"<group>/<session>": {in, out}}}. */
+export function syncAll(cfg, state) {
+  const totals = { groups: 0, sessions: 0, appended: 0, duplicate: 0, skipped: 0, errors: 0, more: false, lastError: null };
+  for (const group of cfg.groups) {
+    const groupDir = path.join(cfg.sessionsDir, group.id);
+    if (!DIR_RE.test(group.id) || !fs.existsSync(groupDir)) continue;
+    totals.groups++;
+    for (const sid of safeSubdirs(groupDir)) {
+      const key = `${group.id}/${sid}`;
+      try {
+        const r = syncSession({ sessionDir: path.join(groupDir, sid), group, cfg, cursor: state.sessions[key] });
+        state.sessions[key] = r.cursor;
+        totals.sessions++;
+        totals.appended += r.appended;
+        totals.duplicate += r.duplicate;
+        totals.skipped += r.skipped;
+        totals.more ||= !!r.more;
+      } catch (e) {
+        totals.errors++;
+        totals.lastError = `${key}: ${e && e.code ? e.code : "error"}`;   // never the message text
+      }
+    }
+  }
+  return totals;
+}
+
+export function validateConfig(raw) {
+  const cfg = { ...raw };
+  for (const k of ["sessionsDir", "vaultRoot", "stateDir"]) if (typeof cfg[k] !== "string" || !path.isAbsolute(cfg[k])) throw new Error(`config.${k} must be an absolute path`);
+  try { new Intl.DateTimeFormat("en", { timeZone: cfg.timezone }); } catch { throw new Error(`config.timezone ${JSON.stringify(cfg.timezone)} is not an IANA time zone`); }
+  if (!Array.isArray(cfg.groups) || cfg.groups.length === 0) throw new Error("config.groups must list at least one group");
+  const seen = new Set();
+  for (const g of cfg.groups) {
+    if (!g || !DIR_RE.test(g.id ?? "")) throw new Error(`group id ${JSON.stringify(g?.id)} is not a plain name`);
+    if (!WRITER_RE.test(g.writer ?? "")) throw new Error(`writer id ${JSON.stringify(g.writer)} must be lowercase letters, digits and hyphens`);
+    if (typeof g.agentName !== "string" || !cleanName(g.agentName, "")) throw new Error(`group ${g.id}: agentName is required`);
+    if (seen.has(g.writer)) throw new Error(`writer id ${g.writer} is used twice: one writer per transcript file`);
+    seen.add(g.writer);
+  }
+  cfg.names = cfg.names && typeof cfg.names === "object" ? cfg.names : {};
+  cfg.pollMs = Number.isInteger(cfg.pollMs) && cfg.pollMs >= 500 ? cfg.pollMs : 5000;
+  return cfg;
+}
+
+export function loadState(file) {
+  try {
+    const s = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (s && s.version === 1 && s.sessions && typeof s.sessions === "object") return s;
+  } catch { /* first run, or unreadable: start over; the producer is idempotent, so this only costs time */ }
+  return { version: 1, sessions: {} };
+}
+
+export function saveState(file, state) {
+  const tmp = `${file}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(state), { mode: 0o600 });
+  fs.renameSync(tmp, file);
+}
