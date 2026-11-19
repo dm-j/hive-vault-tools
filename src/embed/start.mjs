@@ -6,7 +6,8 @@ import { RemoteEmbedder } from "./remote.mjs";
 import { LocalEmbedder } from "./local.mjs";
 import { SocketLocalEmbedder } from "./local-socket.mjs";
 import { parseGpu } from "./gpu.mjs";
-import { EmbeddingGateway } from "./gateway.mjs";
+import { EmbeddingGateway, l2 } from "./gateway.mjs";
+import { WarmCache } from "./warm-cache.mjs";
 import { createServer } from "./server.mjs";
 
 const defaultLog = (o) => console.log(JSON.stringify({ t: new Date().toISOString(), ...o }));
@@ -32,8 +33,14 @@ export function startGateway(env = process.env, { log = defaultLog } = {}) {
     : null;
   if (!remote && !local) throw new Error("configure EMBED_REMOTE_URL and/or a CPU backend (EMBED_LOCAL_MODEL_PATH or EMBED_LOCAL_SOCKET)");
 
+  // Bulk indexing on CPU: batches that cannot finish in time are warmed in the background and remembered (src/embed/warm-cache.mjs).
+  // On by default whenever a CPU backend exists and there is a cache directory; EMBED_WARM=off disables it.
+  const warmFile = env.EMBED_WARM_FILE ?? (env.XDG_CACHE_HOME ? `${env.XDG_CACHE_HOME}/embed-warm.jsonl` : null);
+  const warm = local && env.EMBED_WARM !== "off" && warmFile
+    ? new WarmCache({ file: warmFile, embed: async (texts) => (await local.embed(texts)).map(l2), groupSize: num("EMBED_WARM_GROUP", 2), log })
+    : null;
   const gateway = new EmbeddingGateway({
-    remote, local, fallback,
+    remote, local, fallback, warmCache: warm,
     budgetMs: num("EMBED_BUDGET_MS", 25000),
     canaryMinCosine: num("EMBED_CANARY_MIN_COSINE", 0.95),
     breaker: new CircuitBreaker({ failureThreshold: num("EMBED_BREAKER_FAILURES", 3), openMs: num("EMBED_BREAKER_OPEN_MS", 30000), maxOpenMs: num("EMBED_BREAKER_MAX_OPEN_MS", 600000) }),

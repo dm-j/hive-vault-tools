@@ -12,10 +12,10 @@ export const cosine = (a, b) => { let d = 0, na = 0, nb = 0; for (let i = 0; i <
 export const CANARY = ["The quick brown fox jumps over the lazy dog.", "Follow-up scan booked for 3 December at 09:40.", "Kitchen fitter starts on Monday."];
 
 export class EmbeddingGateway {
-  constructor({ remote = null, local = null, breaker, budgetMs = 25_000, canaryMinCosine = 0.95, fallback = "cpu", now = () => Date.now() }) {
-    Object.assign(this, { remote, local, budgetMs, canaryMinCosine, fallback, now });
+  constructor({ remote = null, local = null, breaker, budgetMs = 25_000, canaryMinCosine = 0.95, fallback = "cpu", now = () => Date.now(), warmCache = null }) {
+    Object.assign(this, { remote, local, budgetMs, canaryMinCosine, fallback, now, warmCache });
     this.breaker = breaker ?? new CircuitBreaker({ now });
-    this.stats = { remoteInputs: 0, cpuInputs: 0, remoteCalls: 0, cpuCalls: 0, refused: 0 };
+    this.stats = { remoteInputs: 0, cpuInputs: 0, remoteCalls: 0, cpuCalls: 0, refused: 0, cacheCalls: 0, warming: 0 };
     this.remoteIncompatible = null;   // reason string if the canary failed
     this.needCanary = !!(remote && local);
     this.dims = null;
@@ -61,6 +61,24 @@ export class EmbeddingGateway {
       throw new GatewayError(503, "no embedding backend available", Math.ceil((this.breaker.retryAfterMs() || 30_000) / 1000));
     }
     const remaining = deadline - this.now();
+    if (this.warmCache) {
+      // Bulk path: answer from the cache; compute what fits in the budget; warm the rest in the background and ask the caller to retry.
+      const have = inputs.map((t) => this.warmCache.get(t));
+      const missing = inputs.map((_, i) => i).filter((i) => !have[i]);
+      if (missing.length === 0) { this.stats.cacheCalls++; return { vectors: have, backend: "cache" }; }
+      if (missing.length * this.local.msPerInput > remaining) {
+        this.warmCache.enqueue(missing.map((i) => inputs[i]));
+        this.stats.refused++; this.stats.warming++;
+        throw new GatewayError(503, `${missing.length} of ${inputs.length} inputs are not computed yet; they are being warmed in the background, retry shortly`,
+          Math.min(60, Math.max(5, Math.ceil((missing.length * this.local.msPerInput) / 4000))));
+      }
+      let v;
+      try { v = (await this.local.embed(missing.map((i) => inputs[i]))).map(l2); }
+      catch (e) { this.stats.refused++; throw new GatewayError(503, "CPU embedding is unavailable", 30); }
+      missing.forEach((i, j) => { have[i] = v[j]; this.warmCache.put(inputs[i], v[j]); });
+      this.stats.cpuCalls++; this.stats.cpuInputs += missing.length;
+      return { vectors: have, backend: "cpu" };
+    }
     const estimate = inputs.length * this.local.msPerInput;
     if (estimate > remaining) {
       this.stats.refused++;
@@ -83,7 +101,7 @@ export class EmbeddingGateway {
     return {
       remote: this.remote ? { host: this.remote.host, via: this.remote.via, tls: this.remote.tls, model: this.remote.model, incompatible: this.remoteIncompatible, breaker: this.breaker.snapshot() } : null,
       cpu: this.local ? { mode: this.local.mode, device: this.local.device ?? null, ready: !!this.local.ctx, msPerInput: Math.round(this.local.msPerInput) } : null,
-      fallback: this.fallback, dims: this.dims, stats: { ...this.stats },
+      fallback: this.fallback, dims: this.dims, stats: { ...this.stats }, warm: this.warmCache ? this.warmCache.stats() : null,
     };
   }
 }
