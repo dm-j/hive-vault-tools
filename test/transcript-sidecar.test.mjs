@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { cleanName, localIso, syncAll, syncSession, validateConfig, loadState, saveState, targetOf } from "../src/transcript/sidecar.mjs";
+import { conversationOf, cleanName, localIso, syncAll, syncSession, validateConfig, loadState, saveState, targetOf } from "../src/transcript/sidecar.mjs";
 import { parseTranscript } from "../src/transcript.mjs";
 
 const IN_SCHEMA = `create table messages_in (id text primary key, seq integer unique, kind text not null, timestamp text not null, status text default 'pending',
@@ -65,7 +65,7 @@ test("a conversation becomes a transcript: human without recipient, agent with o
   const t = syncAll(w.cfg, state);
   assert.equal(t.appended, 3);
   assert.equal(t.errors, 0);
-  const text = read(w.cfg, "Journal/Transcripts/2026/11/18/lumen.md");
+  const text = read(w.cfg, "Journal/Transcripts/2026/11/18/lumen/cli-local.md");
   const { blocks, problems } = parseTranscript(text);
   assert.deepEqual(problems, []);
   assert.deepEqual(blocks.map((b) => [b.from, b.to, b.ts]), [
@@ -74,7 +74,7 @@ test("a conversation becomes a transcript: human without recipient, agent with o
     ["DMJ", undefined, "2026-11-18T22:21:35-06:00"],
   ]);
   assert.equal(blocks[1].body, "Hello! I am Lumen.\n\nNice to meet you.");
-  assert.match(text, /^---\nkind: transcript\ninstance: lumen\nday: 2026-11-18\n---/);
+  assert.match(text, /^---\nkind: transcript\ninstance: lumen\nconversation: cli-local\nday: 2026-11-18\n---/);
 });
 
 test("running again records nothing twice, with or without the saved cursor", () => {
@@ -89,7 +89,7 @@ test("running again records nothing twice, with or without the saved cursor", ()
   const fresh = syncAll(w.cfg, { version: 1, sessions: {} });                // state lost: the producer's own idempotency
   assert.equal(fresh.appended, 0);
   assert.equal(fresh.duplicate, 2);
-  assert.equal(parseTranscript(read(w.cfg, "Journal/Transcripts/2026/11/18/lumen.md")).blocks.length, 2);
+  assert.equal(parseTranscript(read(w.cfg, "Journal/Transcripts/2026/11/18/lumen/cli-local.md")).blocks.length, 2);
 });
 
 test("new rows are picked up on the next pass; the state survives a restart", () => {
@@ -118,7 +118,7 @@ test("not conversation: system rows, task prompts, cross-session echoes, empty t
   s.close();
   const t = syncAll(w.cfg, loadState(path.join(w.cfg.stateDir, "state.json")));
   assert.equal(t.appended, 1);
-  const text = read(w.cfg, "Journal/Transcripts/2026/11/18/lumen.md");
+  const text = read(w.cfg, "Journal/Transcripts/2026/11/18/lumen/cli-local.md");
   assert.ok(!text.includes("BRIEFING") && !text.includes("SECRET TURNS") && !text.includes("daily reminder") && !text.includes("copy from elsewhere"));
 });
 
@@ -130,7 +130,7 @@ test("agent-to-agent traffic carries both names", () => {
   s.inbound(4, "2026-11-19T04:00:09Z", { text: "done, 9am", sender: "Routine" }, { channel_type: "agent", platform_id: "ag-routine" });
   s.close();
   syncAll(w.cfg, loadState(path.join(w.cfg.stateDir, "state.json")));
-  const { blocks } = parseTranscript(read(w.cfg, "Journal/Transcripts/2026/11/18/lumen.md"));
+  const { blocks } = parseTranscript(read(w.cfg, "Journal/Transcripts/2026/11/18/lumen/agent-routine.md"));
   assert.deepEqual(blocks.map((b) => [b.from, b.to]), [["Lumen", "Routine"], ["Routine", "Lumen"]]);
 });
 
@@ -144,7 +144,7 @@ test("a record the producer refuses is skipped and does not wedge the cursor; se
   b.close();
   const t = syncAll(w.cfg, loadState(path.join(w.cfg.stateDir, "state.json")));
   assert.equal(t.sessions, 2);
-  assert.equal(parseTranscript(read(w.cfg, "Journal/Transcripts/2026/11/18/lumen.md")).blocks.length, 2);
+  assert.equal(parseTranscript(read(w.cfg, "Journal/Transcripts/2026/11/18/lumen/cli-local.md")).blocks.length, 2);
   const c = w.session("ag-lumen", "sess-c");
   c.inbound(2, "garbage-ts", { text: "bad time", sender: "cli" });
   c.close();
@@ -166,7 +166,7 @@ test("only configured groups, only plain directory names, never through a symlin
   fs.mkdirSync(path.join(w.cfg.sessionsDir, "ag-lumen", "..bad"), { recursive: true });
   const t = syncAll(w.cfg, loadState(path.join(w.cfg.stateDir, "state.json")));
   assert.equal(t.appended, 1);
-  assert.ok(!read(w.cfg, "Journal/Transcripts/2026/11/18/lumen.md").includes("not mine"));
+  assert.ok(!read(w.cfg, "Journal/Transcripts/2026/11/18/lumen/cli-local.md").includes("not mine"));
 });
 
 test("a missing or half-written database is left for the next pass", () => {
@@ -203,12 +203,12 @@ test("the transcripts directory and writer are configurable; a changed target re
   let state = loadState(sf, targetOf(w.cfg));
   assert.equal(syncAll(w.cfg, state).appended, 2);
   saveState(sf, state);
-  assert.ok(fs.existsSync(path.join(w.cfg.vaultRoot, "Journal/Transcripts/2026/11/18/lumen.md")));       // default location
+  assert.ok(fs.existsSync(path.join(w.cfg.vaultRoot, "Journal/Transcripts/2026/11/18/lumen/cli-local.md")));       // default location
   const moved = validateConfig({ ...w.cfg, transcriptsDir: "20-Daily/Transcripts", groups: [{ id: "ag-lumen", writer: "hive-nanotest-lumen", agentName: "Lumen" }] });
   state = loadState(sf, targetOf(moved));
   assert.deepEqual(state.sessions, {});                                                                     // cursors belonged to the old target
   assert.equal(syncAll(moved, state).appended, 2);
-  const text = read(moved, "20-Daily/Transcripts/2026/11/18/hive-nanotest-lumen.md");
+  const text = read(moved, "20-Daily/Transcripts/2026/11/18/hive-nanotest-lumen/cli-local.md");
   assert.match(text, /instance: hive-nanotest-lumen/);
   assert.equal(parseTranscript(text).blocks.length, 2);
 });
@@ -232,12 +232,60 @@ test("full agent ids: the agent's own messages, and agent-to-agent traffic with 
   s.inbound(6, "2026-11-19T07:18:10Z", { text: "done", sender: "Routine" }, { channel_type: "agent", platform_id: "ag-routine" });
   s.close();
   assert.equal(syncAll(cfg, loadState(path.join(cfg.stateDir, "state.json"), targetOf(cfg))).appended, 4);
-  const text = read(cfg, "Journal/Transcripts/2026/11/19/hive-nanotest-lumen.md");
+  const text = read(cfg, "Journal/Transcripts/2026/11/19/hive-nanotest-lumen/cli-local.md");
+  const agentText = read(cfg, "Journal/Transcripts/2026/11/19/hive-nanotest-lumen/agent-routine.md");
   assert.match(text, /> \*\*DMJ - 2026-11-19T01:17:25-06:00\*\*/);                                       // a human: name only
   assert.match(text, /> \*\*Lumen \(hive-nanotest-lumen\) → DMJ - 2026-11-19T01:17:30-06:00\*\*/);
   assert.match(text, /\^hive-nanotest-lumen-dmj-20261119t011730-0600\n/);
-  assert.match(text, /> \*\*Lumen \(hive-nanotest-lumen\) → Routine \(hive-nanotest-routine\) - /);
-  assert.match(text, /> \*\*Routine \(hive-nanotest-routine\) → Lumen \(hive-nanotest-lumen\) - /);
+  assert.match(agentText, /> \*\*Lumen \(hive-nanotest-lumen\) → Routine \(hive-nanotest-routine\) - /);
+  assert.match(agentText, /> \*\*Routine \(hive-nanotest-routine\) → Lumen \(hive-nanotest-lumen\) - /);
   assert.notEqual(targetOf(cfg), targetOf({ ...cfg, idPrefix: undefined }));
   assert.throws(() => validateConfig({ ...w.cfg, idPrefix: "Bad Prefix" }), /idPrefix/);
+});
+
+test("conversations: recorded only when declared (or CLI and agent traffic); the rest is skipped and the cursor moves on", () => {
+  const w = world();
+  const cfg = validateConfig({ ...w.cfg, conversations: [{ channel: "telegram", platformId: "tg:111", name: "telegram-dm-david", record: true }, { channel: "discord", platformId: "dc:9", name: "discord-general", record: false }] });
+  const s = w.session("ag-lumen", "sess-1");
+  s.inbound(2, "2026-11-19T04:00:00Z", { text: "from my DM", sender: "David" }, { channel_type: "telegram", platform_id: "tg:111" });
+  s.inbound(4, "2026-11-19T04:00:01Z", { text: "from a declared-off channel", sender: "Sam" }, { channel_type: "discord", platform_id: "dc:9" });
+  s.inbound(6, "2026-11-19T04:00:02Z", { text: "from an undeclared group", sender: "Eve" }, { channel_type: "telegram", platform_id: "tg:-222" });
+  s.outbound(7, "2026-11-19T04:00:03Z", { text: "reply in the DM" }, { channel_type: "telegram", platform_id: "tg:111" });
+  s.outbound(8, "2026-11-19T04:00:04Z", { text: "reply in the off channel" }, { channel_type: "discord", platform_id: "dc:9" });
+  s.close();
+  const state = loadState(path.join(cfg.stateDir, "state.json"));
+  const t = syncAll(cfg, state);
+  assert.equal(t.appended, 2);
+  assert.equal(t.unrecorded, 3);
+  const text = read(cfg, "Journal/Transcripts/2026/11/18/lumen/telegram-dm-david.md");
+  assert.ok(text.includes("from my DM") && text.includes("reply in the DM") && text.includes("conversation: telegram-dm-david"));
+  assert.ok(!fs.existsSync(path.join(cfg.vaultRoot, "Journal/Transcripts/2026/11/18/lumen/discord-general.md")));
+  assert.deepEqual(state.sessions["ag-lumen/sess-1"], { in: 6, out: 8 });
+  // declaring the group later does not reach back to what was skipped
+  const later = validateConfig({ ...cfg, conversations: [...cfg.conversations, { channel: "telegram", platformId: "tg:-222", name: "telegram-group", record: true }] });
+  assert.equal(syncAll(later, state).appended, 0);
+  assert.ok(!fs.existsSync(path.join(cfg.vaultRoot, "Journal/Transcripts/2026/11/18/lumen/telegram-group.md")));
+  assert.equal(targetOf(cfg), targetOf(later));      // declaring conversations must not restart the cursors
+});
+
+test("conversationOf: declared name, derived name, agent peers, long names hashed, recordChannels", () => {
+  const cfg = validateConfig({ ...world().cfg, recordChannels: ["cli", "agent", "signal"] });
+  assert.deepEqual(conversationOf({ channelType: "cli", platformId: "local" }, cfg), { name: "cli-local", record: true });
+  assert.deepEqual(conversationOf({ channelType: "signal", platformId: "+1555" }, cfg), { name: "signal-1555", record: true });
+  assert.deepEqual(conversationOf({ channelType: "telegram", platformId: "tg:-222" }, cfg), { name: "telegram-tg-222", record: false });
+  assert.deepEqual(conversationOf({ channelType: "agent", platformId: "ag-x", peer: "Task Runner" }, cfg), { name: "agent-task-runner", record: true });
+  const long = conversationOf({ channelType: "discord", platformId: "x".repeat(200) }, cfg);
+  assert.ok(long.name.length <= 80 && /^[a-z0-9][a-z0-9-]*$/.test(long.name));
+  assert.notEqual(long.name, conversationOf({ channelType: "discord", platformId: "x".repeat(199) + "y" }, cfg).name);
+});
+
+test("conversation config is validated", () => {
+  const base = world().cfg;
+  const ok = { channel: "telegram", platformId: "tg:1", name: "tg-one", record: true };
+  assert.doesNotThrow(() => validateConfig({ ...base, conversations: [ok] }));
+  assert.throws(() => validateConfig({ ...base, conversations: [{ ...ok, name: "Bad Name" }] }), /conversation name/);
+  assert.throws(() => validateConfig({ ...base, conversations: [{ ...ok, record: "yes" }] }), /record must be/);
+  assert.throws(() => validateConfig({ ...base, conversations: [ok, { ...ok, platformId: "tg:2" }] }), /used twice/);
+  assert.throws(() => validateConfig({ ...base, conversations: [ok, { ...ok, name: "other" }] }), /declared twice/);
+  assert.throws(() => validateConfig({ ...base, recordChannels: "cli" }), /recordChannels/);
 });

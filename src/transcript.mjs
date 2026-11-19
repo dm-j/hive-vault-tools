@@ -1,5 +1,6 @@
 // Transcript producer: deterministic, no LLM. Appends one message to the instance's own transcript file.
-//   Journal/Transcripts/YYYY/MM/DD/<instance>.md   (the local day of the message; one writer per file; append only)
+//   <transcripts folder>/YYYY/MM/DD/<writer>/<conversation>.md   (the local day of the message; one writer per file; append only)
+// Without a conversation (older callers) the file is <writer>.md directly under the day.
 // Each message is a Markdown quote block followed by a block id, so a digest can cite it: [[...#^id]].
 //   > **Lumen → DMJ - 2026-11-16T07:15:00-06:00** optional subject
 //   > body line
@@ -8,11 +9,13 @@
 // The subject is a cue for search, never shown to the user. Times are local with their UTC offset.
 import fs from "node:fs";
 import path from "node:path";
+import { DEFAULT_MAP } from "./vault-map.mjs";
 
 export const MAX_BODY = 64 * 1024;
 const TS_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(Z|[+-]\d{2}:\d{2})$/;
+const CONVERSATION_RE = /^[a-z0-9][a-z0-9-]{0,79}$/;
 const INSTANCE_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
-const HEADER_RE = /^> \*\*(.+?) - (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2}))\*\*(?: (.+))?$/;
+const HEADER_RE = /^> \*\*(.+?) [-\u2010-\u2015\u2212] (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2}))\*\*(?: (.+))?$/;
 
 export const slug = (s) => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 const oneLine = (s) => typeof s === "string" && s.trim() && !/[\r\n]/.test(s) && !s.includes("*");
@@ -37,7 +40,7 @@ export function blockId({ from, fromId, to, ts }) {
   return `${who}-${t.y}${t.mo}${t.d}t${t.h}${t.mi}${t.s}${off}`.replace(/--+(?=\d)/, "-");
 }
 
-export const DEFAULT_TRANSCRIPTS_DIR = "Journal/Transcripts";
+export const DEFAULT_TRANSCRIPTS_DIR = DEFAULT_MAP.transcripts;
 /** A vault-relative directory name: no leading slash, no `..`, no empty or odd segments. */
 export function checkTranscriptsDir(dir) {
   if (typeof dir !== "string" || !/^[A-Za-z0-9][A-Za-z0-9 ._-]*(\/[A-Za-z0-9][A-Za-z0-9 ._-]*)*$/.test(dir) || dir.split("/").some((p) => p === "..")) {
@@ -45,9 +48,12 @@ export function checkTranscriptsDir(dir) {
   }
   return dir;
 }
-export function transcriptPath(instance, ts, dir = DEFAULT_TRANSCRIPTS_DIR) {
+export function transcriptPath(instance, ts, dir = DEFAULT_TRANSCRIPTS_DIR, conversation) {
   const t = parseTs(ts);   // the local calendar day, as written in the timestamp (no conversion)
-  return `${checkTranscriptsDir(dir)}/${t.y}/${t.mo}/${t.d}/${instance}.md`;
+  const day = `${checkTranscriptsDir(dir)}/${t.y}/${t.mo}/${t.d}`;
+  if (conversation == null) return `${day}/${instance}.md`;
+  if (!CONVERSATION_RE.test(conversation)) throw new Error("conversation must be lowercase letters, digits and hyphens");
+  return `${day}/${instance}/${conversation}.md`;
 }
 
 const AGENT_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -73,7 +79,7 @@ export function parseTranscript(text) {
     if (!h) { problems.push(`line ${start + 1}: quote block without a header`); continue; }
     if (!idm) { problems.push(`line ${start + 1}: block has no id`); continue; }
     const [, who, ts, subject] = h;
-    const [fromRaw, toRaw] = who.split(" → ");
+    const [fromRaw, toRaw] = who.split(/ [\u2192\u2794] /);
     const split = (raw) => {
       const m = raw === undefined ? null : /^(.*\S) \(([a-z0-9][a-z0-9-]{0,63})\)$/.exec(raw);
       return m ? [m[1], m[2]] : [raw, undefined];
@@ -87,7 +93,7 @@ export function parseTranscript(text) {
 
 // Append one message. Returns {status: "appended"|"duplicate", id, path}. Never rewrites earlier content.
 export function appendMessage(vaultRoot, msg, opts = {}) {
-  const { instance, from, to, ts, subject, fromId, toId } = msg;
+  const { instance, from, to, ts, subject, fromId, toId, conversation } = msg;
   for (const [k, v] of [["fromId", fromId], ["toId", toId]]) if (v != null && !AGENT_ID_RE.test(v)) throw new Error(`${k} must be a lowercase agent id (letters, digits, hyphens)`);
   if (!INSTANCE_RE.test(instance ?? "")) throw new Error("instance (writer id) must be lowercase letters, digits and hyphens");
   if (!oneLine(from)) throw new Error("from must be a single-line name without asterisks");
@@ -98,7 +104,7 @@ export function appendMessage(vaultRoot, msg, opts = {}) {
   if (!body.trim()) throw new Error("body is empty");
   if (Buffer.byteLength(body) > MAX_BODY) throw new Error(`body exceeds ${MAX_BODY} bytes`);
 
-  const rel = transcriptPath(instance, ts, opts.dir);
+  const rel = transcriptPath(instance, ts, opts.dir, conversation);
   const abs = path.join(vaultRoot, rel);
   const base = blockId({ from, fromId, to, ts });
   const fields = { from, fromId: fromId || undefined, to: to || undefined, toId: toId || undefined, ts, subject: subject || undefined, body };
@@ -115,7 +121,7 @@ export function appendMessage(vaultRoot, msg, opts = {}) {
   let prefix = "";
   if (existing === null) {
     const t = parseTs(ts), day = `${t.y}-${t.mo}-${t.d}`;
-    prefix = `---\nkind: transcript\ninstance: ${instance}\nday: ${day}\n---\n\n`;
+    prefix = `---\nkind: transcript\ninstance: ${instance}\n${conversation ? `conversation: ${conversation}\n` : ""}day: ${day}\n---\n\n`;
   } else if (!existing.endsWith("\n")) prefix = "\n\n";   // a torn final write: end it, then a blank line
   else if (!existing.endsWith("\n\n")) prefix = "\n";
   fs.appendFileSync(abs, prefix + block + "\n");           // one write; O_APPEND

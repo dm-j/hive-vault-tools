@@ -8,6 +8,7 @@ import { renderFrontmatter, writeAtomic, splitDoc, patchMeta } from "./fm.mjs";
 import os from "node:os";
 import { spawnSync } from "node:child_process";
 import { commitAll, fileVersions } from "./git.mjs";
+import { currentMap, prefixOf } from "../vault-map.mjs";
 
 // name.sync-conflict-20261118-101010-ABCDEFG.ext  (Syncthing keeps the extension; the id is the device that changed it)
 export const CONFLICT_RE = /^(.*)\.sync-conflict-(\d{8})-(\d{6})-([A-Z0-9]{7})(\.[^.]+)?$/;
@@ -73,7 +74,8 @@ export function reconcileQuestions(vaultRoot, conflicts, now = new Date()) {
 
 // ---- Reconciliation: only when confident (see docs/manager-and-seeker.md). Every action is committed before and after.
 export const RECONCILE_MODES = ["off", "identical", "full"];
-const PROTECTED = ["Originals/", "Journal/Transcripts/", "Knowledge/", "Registry/"];   // ownership matters: identical copies only
+// ownership matters: identical copies only
+const protectedPrefixes = (map = currentMap()) => ["originals", "transcripts", "knowledge", "registry"].map((r) => prefixOf(map, r));
 const MAX_BYTES = 200 * 1024;
 const norm = (t) => t.replace(/\r\n/g, "\n").split("\n").map((l) => l.replace(/[ \t]+$/, "")).join("\n").replace(/\n+$/, "") + "\n";
 const fmBlock = (t) => (/^---\r?\n[\s\S]*?\r?\n---\r?\n/.exec(t) ?? [""])[0];
@@ -120,7 +122,7 @@ export function decide({ vaultRoot, gitDir, c, mode, nowMs = Date.now(), quietMs
   const tc = utf8(bc), to = utf8(bo);
   if (tc !== null && to !== null && norm(tc) === norm(to)) return { action: "identical", detail: "same text (line endings or trailing whitespace only)" };
   if (mode !== "full") return { action: "flag", reason: "the versions differ" };
-  if (PROTECTED.some((p) => c.base.startsWith(p))) return { action: "flag", reason: "the versions differ in an area with a single owner" };
+  if (protectedPrefixes().some((p) => c.base.startsWith(p))) return { action: "flag", reason: "the versions differ in an area with a single owner" };
   if (tc === null || to === null || !c.base.endsWith(".md")) return { action: "flag", reason: "not a text note" };
   const m = additionsMerge({ current: tc, other: to, versions: versions(vaultRoot, gitDir, c.base) });
   return m.ok ? { action: "merge", text: m.text, base: m.base, otherText: to } : { action: "flag", reason: m.reason };

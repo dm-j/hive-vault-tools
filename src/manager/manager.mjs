@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { Vault } from "../vault.mjs";
+import { currentMap } from "../vault-map.mjs";
 import { registerOriginal, isStable, repairOrphans } from "./ingest.mjs";
 import { Stage } from "./stage.mjs";
 import { patchMeta, renderFrontmatter, writeAtomic } from "./fm.mjs";
@@ -13,7 +14,8 @@ const here = path.dirname(new URL(import.meta.url).pathname);
 const iso = (d) => d.toISOString().replace(/\.\d+Z$/, "Z");
 
 export function initVault(vaultRoot, gitDir) {
-  for (const d of ["00-Inbox", "Journal/Transcripts", "Journal/Digests/Daily", "Originals", "Knowledge/Entities", "Knowledge/Topics", "Knowledge/Projects", "Registry/Questions"]) fs.mkdirSync(path.join(vaultRoot, d), { recursive: true });
+  const map = currentMap();
+  for (const d of [map.inbox, map.transcripts, map.daily, map.originals, map.entities, `${map.knowledge}/Topics`, `${map.knowledge}/Projects`, `${map.registry}/Questions`]) fs.mkdirSync(path.join(vaultRoot, d), { recursive: true });
   const put = (rel, text) => { const a = path.join(vaultRoot, rel); if (!fs.existsSync(a)) writeAtomic(a, text); };
   put("Knowledge/SCHEMA.md", fs.readFileSync(path.join(here, "../../templates/SCHEMA.md"), "utf8"));
   put("Knowledge/log.md", "# Log\n\nAppend-only record of ingests and changes (maintained by code).\n\n");

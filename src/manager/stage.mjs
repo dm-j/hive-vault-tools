@@ -5,6 +5,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { findWikilinks, parseWikilink } from "../vault.mjs";
 import { renderFrontmatter, splitDoc, writeAtomic } from "./fm.mjs";
+import { currentMap, inRole, isEvidencePath } from "../vault-map.mjs";
 
 export const KINDS = ["entity", "topic", "project", "disambiguation"];
 export const STATUSES = ["active", "superseded", "invalidated", "archived"];
@@ -120,8 +121,8 @@ export class Stage {
           const chk = v.checkLink(l);
           if (!chk.ok) { errors.push(`${where(i + 1)}: ${l} does not resolve (${chk.error})`); continue; }
           if (chk.status !== "active") errors.push(`${where(i + 1)}: ${l} is ${chk.status}`);
-          if (chk.path.startsWith("00-Inbox/")) errors.push(`${where(i + 1)}: ${l} points into the Inbox`);
-          if (/^(Originals|Journal)\//.test(chk.path)) cited = true;
+          if (inRole(currentMap(), "inbox", chk.path)) errors.push(`${where(i + 1)}: ${l} points into the Inbox`);
+          if (isEvidencePath(currentMap(), chk.path)) cited = true;
           if (chk.path.startsWith(this.sourceDir + "/")) citesSource = true;
         }
         if (!cited) errors.push(`${where(i + 1)}: statement has no citation to an original or transcript: "${t.slice(0, 70)}"`);

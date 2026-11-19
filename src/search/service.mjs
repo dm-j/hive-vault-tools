@@ -8,13 +8,16 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { startGateway } from "../embed/start.mjs";
+import { DEFAULT_MAP, currentMap, globOf } from "../vault-map.mjs";
 
 const log = (o) => console.log(JSON.stringify({ t: new Date().toISOString(), svc: "search", ...o }));
 
-export const DEFAULT_IGNORE = ["Journal/Transcripts/**", "00-Inbox/**", ".obsidian/**", "Knowledge/_Archive/**", "**/original.*", "**/*.sync-conflict-*"];
+// Transcripts, the inbox and the archive are not indexed; where they live comes from the roles map.
+export const ignoreFor = (map) => [globOf(map, "transcripts"), globOf(map, "inbox"), ".obsidian/**", globOf(map, "archive"), "**/original.*", "**/*.sync-conflict-*"];
+export const DEFAULT_IGNORE = ignoreFor(DEFAULT_MAP);
 
 // qmd's index.yml: one collection covering the whole vault, with the noise ignored.
-export function renderQmdConfig({ vaultRoot, spaceId, gatewayPort, ignore = DEFAULT_IGNORE, collection = "vault" }) {
+export function renderQmdConfig({ vaultRoot, spaceId, gatewayPort, ignore = ignoreFor(currentMap()), collection = "vault" }) {
   return [
     "models:",
     `  embed: "http://127.0.0.1:${gatewayPort}/v1#${spaceId}"`,
@@ -52,7 +55,7 @@ export async function main(env = process.env) {
 
   const cfgDir = path.join(env.XDG_CONFIG_HOME ?? "/config", "qmd");
   fs.mkdirSync(cfgDir, { recursive: true });
-  const cfg = renderQmdConfig({ vaultRoot, spaceId, gatewayPort, ignore: env.QMD_IGNORE ? env.QMD_IGNORE.split(",") : DEFAULT_IGNORE });
+  const cfg = renderQmdConfig({ vaultRoot, spaceId, gatewayPort, ignore: env.QMD_IGNORE ? env.QMD_IGNORE.split(",") : ignoreFor(currentMap()) });
   const cfgPath = path.join(cfgDir, `${index}.yml`);
   if (!fs.existsSync(cfgPath) || fs.readFileSync(cfgPath, "utf8") !== cfg) fs.writeFileSync(cfgPath, cfg);
 

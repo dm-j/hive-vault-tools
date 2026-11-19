@@ -3,6 +3,7 @@
 // whole question; qmd fuses the rankings (measured best of the modes tried).
 import fs from "node:fs";
 import { CircuitBreaker } from "../embed/breaker.mjs";
+import { currentMap, prefixOf } from "../vault-map.mjs";
 
 const STOP = new Set(("a an and are as at be but by can could do does did for from had has have how i if in into is it its me my of on or our so than that the their them then there these they this to up us was we were what when where which who whom why will with would you your about after again all also am any been before being between both each few more most other over same should some such too very just not no nor only own out off now").split(" "));
 
@@ -23,7 +24,7 @@ export function buildSearches(query, keywords) {
 }
 
 export class QmdSearch {
-  constructor({ url, vault, collections = ["vault"], exclude = ["Journal/Transcripts/"], timeoutMs = 5000, fetchImpl = fetch, breaker }) {
+  constructor({ url, vault, collections = ["vault"], exclude = [prefixOf(currentMap(), "transcripts")], timeoutMs = 5000, fetchImpl = fetch, breaker }) {
     Object.assign(this, { url: url.replace(/\/+$/, ""), vault, collections, exclude, timeoutMs, fetch: fetchImpl });
     this.breaker = breaker ?? new CircuitBreaker({ failureThreshold: 2, openMs: 15_000, maxOpenMs: 120_000 });
     this.stats = { qmd: 0, fallback: 0 };
@@ -63,7 +64,7 @@ export class QmdSearch {
       if (seen.has(rel)) continue;                                   // one row per note (best chunk first)
       const note = ix.byPath.get(rel.toLowerCase().replace(/\.md$/, ""));
       if (!note) continue;                                           // stale index entry
-      if (this.exclude.some((x) => rel.startsWith(x)) || rel.startsWith("00-Inbox/")) continue;
+      if (this.exclude.some((x) => rel.startsWith(x)) || rel.startsWith(prefixOf(currentMap(), "inbox"))) continue;
       const st = note.fm.status;
       if (!includeArchived && st && st !== "active") continue;
       seen.add(rel);

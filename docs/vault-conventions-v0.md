@@ -87,7 +87,7 @@ free to organise inside it; `Originals/` and `Registry/` are new.
 | Path | Writer | Others |
 |---|---|---|
 | `00-Inbox/<writer-id>/` | that writer-id's producer | manager reads, then moves out |
-| `Journal/Transcripts/.../<writer-id>.md` | that writer-id's producer (append only) | read only for everyone, including manager |
+| `<transcripts>/YYYY/MM/DD/<writer-id>/<conversation>.md` (default `<transcripts>` = `Journal/Transcripts`; the roles map says where) | that writer-id's producer (append only) | read only for everyone, including manager |
 | `Journal/Digests/Daily/.../<writer-id>.md` | that writer-id's producer job | read only |
 | `Journal/Digests/{Weekly,Monthly,Yearly}` | Vault Manager | read only |
 | `Originals/`, `Knowledge/`, `Registry/` | Vault Manager only | read only |

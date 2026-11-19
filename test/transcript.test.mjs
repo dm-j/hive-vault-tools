@@ -15,6 +15,8 @@ test("block ids follow the vault's convention", () => {
   assert.equal(blockId({ from: "A", ts: "2026-11-16T07:20:12+01:00" }), "a-20261116t072012p0100");
   assert.equal(blockId({ from: "A", ts: "2026-11-16T07:20:12Z" }), "a-20261116t072012z");
   assert.equal(transcriptPath("x", "2026-11-16T20:00:00-06:00"), "Journal/Transcripts/2026/11/16/x.md");
+  assert.equal(transcriptPath("x", "2026-11-16T20:00:00-06:00", "20-Daily/Transcripts", "telegram-dm-david"), "20-Daily/Transcripts/2026/11/16/x/telegram-dm-david.md");
+  assert.throws(() => transcriptPath("x", "2026-11-16T20:00:00-06:00", undefined, "Bad/Name"), /conversation/);
 });
 
 test("append writes a citable quote block and round-trips", () => {
@@ -84,4 +86,12 @@ test("an agent's messages carry its full agent id in the header and at the start
   assert.throws(() => appendMessage(root, { ...m, fromId: "Not An Id" }), /agent id/);
   // a human has no id, and the id of a message from one is just the name and the time
   assert.equal(blockId({ from: "DMJ", ts: "2026-11-19T01:17:25-06:00" }), "dmj-20261119t011725-0600");
+});
+
+test("a header typed with look-alike separators still parses (tolerant reader); we write only the canonical form", () => {
+  const typed = "> **DMJ \u2014 2026-11-16T07:15:00-06:00**\n> hi\n\n^dmj-20261116t071500-0600\n";
+  const { blocks, problems } = parseTranscript(typed);
+  assert.deepEqual(problems, []);
+  assert.equal(blocks[0].from, "DMJ");
+  assert.equal(blocks[0].ts, "2026-11-16T07:15:00-06:00");
 });

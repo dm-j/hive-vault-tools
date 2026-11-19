@@ -5,6 +5,7 @@ import path from "node:path";
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { Vault } from "../vault.mjs";
+import { currentMap, prefixOf } from "../vault-map.mjs";
 import { QmdSearch } from "../search/qmd.mjs";
 import { validateBriefing, renderBriefing } from "./validate.mjs";
 import { createInferenceTap } from "./debug-tap.mjs";
@@ -103,7 +104,7 @@ export async function runBriefing(request, opts = {}) {
   const qmdUrl = opts.qmdUrl ?? process.env.QMD_URL;
   const searcher = opts.searcher ? opts.searcher : qmdUrl
     ? new QmdSearch({ url: qmdUrl, vault, collections: (process.env.QMD_COLLECTIONS ?? "vault").split(",") })
-    : { stats: { qmd: 0, fallback: 0 }, async search(q, o) { this.stats.fallback++; return vault.search(q, { ...o, exclude: ["Journal/Transcripts/"] }).map((x) => ({ ...x, via: "scan" })); } };
+    : { stats: { qmd: 0, fallback: 0 }, async search(q, o) { this.stats.fallback++; return vault.search(q, { ...o, exclude: [prefixOf(currentMap(), "transcripts")] }).map((x) => ({ ...x, via: "scan" })); } };
   const context = `${Array.isArray(request.turns) ? request.turns.map((x) => x.text).join("\n") : request.turns ?? ""}\n${request.briefings ?? ""}`;
 
   const modelRuntime = await ModelRuntime.create({ authPath: path.join(agentDir, "auth.json"), modelsPath: path.join(agentDir, "models.json") });

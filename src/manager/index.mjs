@@ -4,10 +4,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { Vault, parseFrontmatter } from "../vault.mjs";
 import { renderFrontmatter, writeAtomic } from "./fm.mjs";
+import { currentMap, isEvidencePath } from "../vault-map.mjs";
 
-// Drop citations (links into Originals/ or Journal/); keep other links as their display name.
-const unlink = (s) => s
-  .replace(/\[\[(?:Originals|Journal)\/[^\]\n]*\]\]/g, "")
+// Drop citations (links into evidence folders per the roles map); keep other links as their display name.
+const unlink = (s, map = currentMap()) => s
+  .replace(/\[\[([^\]\n]*)\]\]/g, (m, inner) => (isEvidencePath(map, inner.split(/[#|]/)[0]) ? "" : m))
   .replace(/\[\[([^\]\n|#]+)(?:#[^\]\n|]*)?(?:\|([^\]\n]*))?\]\]/g, (_m, target, alias) => alias || path.posix.basename(target));
 const strip = (s) => unlink(s).replace(/\((?:CERTAIN|SPECULATIVE|DOUBTFUL|UNCERTAIN)\)/g, "").replace(/\^[\w-]+\s*$/, "").replace(/^\s*[-*]\s+/, "").replace(/\s+/g, " ").replace(/\s+([.,;:])/g, "$1").trim();
 

@@ -1,4 +1,10 @@
-# Text and file-name hygiene (design, 2026-11-19; nothing here is built)
+# Text and file-name hygiene (design 2026-11-19; sections 1, 3 and 4 built in v0.6.0: `src/hygiene.mjs`, `src/lint.mjs`)
+
+Built: the normaliser (`normalizeText`, exempting front matter, code and quote blocks), the name checks (`checkName`, `foldKey`,
+`findNameProblems`, `clashingSibling`), the tolerant transcript reader, and `node src/lint.mjs text|names <vault> [--write] [--map file]`
+(`text --write` never touches the transcripts, originals or inbox folders of the roles map; `names` is read-only and exits 2 on a
+collision or an illegal name, typographic names are warnings). Not yet: writers' validators with the digest jobs, the outgoing-message
+filter, the `hive verify` check, the manager's maintenance pass.
 
 Why: typographic punctuation confuses the operator and the agents (an em dash looks like a hyphen, models produce them constantly), breaks
 parsers and links, and file names that differ only by case or by look-alike characters break on case-insensitive and Unicode-normalising

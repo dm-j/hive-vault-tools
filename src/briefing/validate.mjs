@@ -1,5 +1,6 @@
 // Deterministic checks on a drafted briefing. The model cannot talk its way past these.
 import { findWikilinks } from "../vault.mjs";
+import { currentMap, inRole } from "../vault-map.mjs";
 
 export const TAGS = ["CERTAIN", "SPECULATIVE", "DOUBTFUL", "UNCERTAIN"];
 export const DEFAULT_FORMAT = { primaryWords: 80, bulletWords: 30, secondaryBullets: 5, tertiaryBullets: 1, seeAlso: 5, tags: true, noveltyOverlap: 0.6 };
@@ -42,7 +43,7 @@ export function sentences(text) {
   return text.trim().split(new RegExp(`(?<=[.!?]${deco})\\s+(?=[A-Z0-9"“])`)).filter((s) => s.trim());
 }
 
-export function validateBriefing(draft, { vault, context = "", format = {} }) {
+export function validateBriefing(draft, { vault, context = "", format = {}, map = currentMap() }) {
   const F = { ...DEFAULT_FORMAT, ...format };
   const errors = [];
   const { primary, secondary, tertiary, see_also: seeAlso } = draft ?? {};
@@ -71,8 +72,8 @@ export function validateBriefing(draft, { vault, context = "", format = {} }) {
       const r = linkOk(l);
       if (!r.ok) { errors.push(`${label}: ${l} does not resolve (${r.error})`); continue; }
       cited.add(l); citedNotes.add(r.path);
-      if (r.path.startsWith("Journal/Transcripts/")) errors.push(`${label}: ${l} cites a raw transcript; cite the digest or knowledge page instead`);
-      if (r.path.startsWith("00-Inbox/")) errors.push(`${label}: ${l} points into the Inbox`);
+      if (inRole(map, "transcripts", r.path)) errors.push(`${label}: ${l} cites a raw transcript; cite the digest or knowledge page instead`);
+      if (inRole(map, "inbox", r.path)) errors.push(`${label}: ${l} points into the Inbox`);
       if (r.status !== "active") errors.push(`${label}: ${l} is ${r.status}; cite the current note, or tag the statement UNCERTAIN and say it is ${r.status} and why it still matters`);
     }
     if (single && sentences(text).length > 1) errors.push(`${label}: a bullet is one curt sentence; split it or cut it`);
@@ -101,7 +102,7 @@ export function validateBriefing(draft, { vault, context = "", format = {} }) {
       const r = linkOk(l);
       if (!/^\[\[[^\]]+\]\]$/.test(l) || !r.ok) errors.push(`see_also: ${l} is not a resolving wikilink`);
       else if (cited.has(l) || citedNotes.has(r.path)) errors.push(`see_also: ${l} is already cited above (${r.path}); list only notes you did not cite`);
-      else if (r.path.startsWith("Journal/Transcripts/")) errors.push(`see_also: ${l} is a raw transcript`);
+      else if (inRole(map, "transcripts", r.path)) errors.push(`see_also: ${l} is a raw transcript`);
     }
   }
   return { ok: errors.length === 0, errors };

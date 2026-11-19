@@ -3,12 +3,13 @@
 import fs from "node:fs";
 import { createApi } from "./server.mjs";
 import { Vault } from "../vault.mjs";
+import { currentMap, prefixOf } from "../vault-map.mjs";
 import { QmdSearch } from "../search/qmd.mjs";
 import { runBriefing } from "../briefing/brief.mjs";
 
 const env = process.env;
 const vault = new Vault(env.VAULT_ROOT ?? "/vault");
-const scan = { stats: { qmd: 0, fallback: 0 }, async search(q, o) { this.stats.fallback++; return vault.search(q, { ...o, exclude: ["Journal/Transcripts/"] }).map((x) => ({ ...x, via: "scan" })); } };
+const scan = { stats: { qmd: 0, fallback: 0 }, async search(q, o) { this.stats.fallback++; return vault.search(q, { ...o, exclude: [prefixOf(currentMap(), "transcripts")] }).map((x) => ({ ...x, via: "scan" })); } };
 const searcher = env.QMD_URL ? new QmdSearch({ url: env.QMD_URL, vault, collections: (env.QMD_COLLECTIONS ?? "vault").split(",") }) : scan;
 const sock = env.API_SOCKET ?? "/api/seeker.sock";
 const api = createApi({ vault, searcher, maxConcurrent: Number(env.API_MAX_CONCURRENT ?? 2), brief: (req, o) => runBriefing(req, { ...o, vaultRoot: vault.root, model: env.BRIEFER_MODEL, qmdUrl: undefined }) });

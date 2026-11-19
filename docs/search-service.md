@@ -33,5 +33,5 @@ and raw transcripts dropped, one row per note) and shown with the lines around t
 If the service is unreachable, `search_vault` falls back to the built-in scan behind a circuit breaker.
 
 ## Ignored by default
-`Journal/Transcripts/**`, `00-Inbox/**`, `.obsidian/**`, `Knowledge/_Archive/**`, `**/original.*` (override with
+the transcripts, inbox and archive folders from the roles map (defaults `Journal/Transcripts/**`, `00-Inbox/**`, `Knowledge/_Archive/**`), `.obsidian/**`, `**/original.*` (override with
 `QMD_IGNORE`, comma-separated).
