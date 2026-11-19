@@ -3,7 +3,7 @@
 // State and heartbeat live in the config's stateDir. Logs are one JSON line per pass that did something: counts only.
 import fs from "node:fs";
 import path from "node:path";
-import { loadState, saveState, syncAll, validateConfig } from "./sidecar.mjs";
+import { loadState, saveState, syncAll, targetOf, validateConfig } from "./sidecar.mjs";
 
 const configPath = process.env.TRANSCRIPT_CONFIG ?? "/state/config.json";
 let cfg;
@@ -15,7 +15,7 @@ try {
 }
 const statePath = path.join(cfg.stateDir, "state.json");
 const heartbeatPath = path.join(cfg.stateDir, "heartbeat.json");
-const state = loadState(statePath);
+const state = loadState(statePath, targetOf(cfg));
 let stop = false;
 for (const s of ["SIGTERM", "SIGINT"]) process.on(s, () => { stop = true; });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

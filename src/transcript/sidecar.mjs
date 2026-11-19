@@ -13,7 +13,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { appendMessage } from "../transcript.mjs";
+import { appendMessage, checkTranscriptsDir, DEFAULT_TRANSCRIPTS_DIR } from "../transcript.mjs";
 
 const DIR_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const WRITER_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -131,7 +131,7 @@ export function syncSession({ sessionDir, group, cfg, cursor }) {
     if (it.rec) {
       let r;
       try {
-        r = appendMessage(cfg.vaultRoot, { instance: group.writer, ...it.rec, ts: localIso(it.rec.ts, cfg.timezone) });
+        r = appendMessage(cfg.vaultRoot, { instance: group.writer, ...it.rec, ts: localIso(it.rec.ts, cfg.timezone) }, { dir: cfg.transcriptsDir });
       } catch (e) {
         if (e && typeof e.code === "string") throw e;           // EACCES, ENOSPC, EROFS: stop, retry the whole batch later
         result.skipped++;                                        // the record itself is not acceptable: do not retry it forever
@@ -187,17 +187,23 @@ export function validateConfig(raw) {
     if (seen.has(g.writer)) throw new Error(`writer id ${g.writer} is used twice: one writer per transcript file`);
     seen.add(g.writer);
   }
+  cfg.transcriptsDir = checkTranscriptsDir(cfg.transcriptsDir ?? DEFAULT_TRANSCRIPTS_DIR);
   cfg.names = cfg.names && typeof cfg.names === "object" ? cfg.names : {};
   cfg.pollMs = Number.isInteger(cfg.pollMs) && cfg.pollMs >= 500 ? cfg.pollMs : 5000;
   return cfg;
 }
 
-export function loadState(file) {
+/** What the cursors are about: where the records go and under which writer ids. If it changes, everything is recorded again there. */
+export function targetOf(cfg) {
+  return `${cfg.transcriptsDir}|${cfg.groups.map((g) => g.writer).sort().join(",")}`;
+}
+
+export function loadState(file, target) {
   try {
     const s = JSON.parse(fs.readFileSync(file, "utf8"));
-    if (s && s.version === 1 && s.sessions && typeof s.sessions === "object") return s;
+    if (s && s.version === 1 && s.sessions && typeof s.sessions === "object" && (target === undefined || s.target === target)) return s;
   } catch { /* first run, or unreadable: start over; the producer is idempotent, so this only costs time */ }
-  return { version: 1, sessions: {} };
+  return { version: 1, target, sessions: {} };
 }
 
 export function saveState(file, state) {

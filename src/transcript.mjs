@@ -35,9 +35,17 @@ export function blockId({ from, to, ts }) {
   return `${who}-${t.y}${t.mo}${t.d}t${t.h}${t.mi}${t.s}${off}`.replace(/--+(?=\d)/, "-");
 }
 
-export function transcriptPath(instance, ts) {
+export const DEFAULT_TRANSCRIPTS_DIR = "Journal/Transcripts";
+/** A vault-relative directory name: no leading slash, no `..`, no empty or odd segments. */
+export function checkTranscriptsDir(dir) {
+  if (typeof dir !== "string" || !/^[A-Za-z0-9][A-Za-z0-9 ._-]*(\/[A-Za-z0-9][A-Za-z0-9 ._-]*)*$/.test(dir) || dir.split("/").some((p) => p === "..")) {
+    throw new Error(`transcripts directory ${JSON.stringify(dir)} must be a plain relative path inside the vault`);
+  }
+  return dir;
+}
+export function transcriptPath(instance, ts, dir = DEFAULT_TRANSCRIPTS_DIR) {
   const t = parseTs(ts);   // the local calendar day, as written in the timestamp (no conversion)
-  return `Journal/Transcripts/${t.y}/${t.mo}/${t.d}/${instance}.md`;
+  return `${checkTranscriptsDir(dir)}/${t.y}/${t.mo}/${t.d}/${instance}.md`;
 }
 
 export function renderBlock({ from, to, ts, subject, body, id }) {
@@ -68,7 +76,7 @@ export function parseTranscript(text) {
 }
 
 // Append one message. Returns {status: "appended"|"duplicate", id, path}. Never rewrites earlier content.
-export function appendMessage(vaultRoot, msg) {
+export function appendMessage(vaultRoot, msg, opts = {}) {
   const { instance, from, to, ts, subject } = msg;
   if (!INSTANCE_RE.test(instance ?? "")) throw new Error("instance (writer id) must be lowercase letters, digits and hyphens");
   if (!oneLine(from)) throw new Error("from must be a single-line name without asterisks");
@@ -79,7 +87,7 @@ export function appendMessage(vaultRoot, msg) {
   if (!body.trim()) throw new Error("body is empty");
   if (Buffer.byteLength(body) > MAX_BODY) throw new Error(`body exceeds ${MAX_BODY} bytes`);
 
-  const rel = transcriptPath(instance, ts);
+  const rel = transcriptPath(instance, ts, opts.dir);
   const abs = path.join(vaultRoot, rel);
   const base = blockId({ from, to, ts });
   const fields = { from, to: to || undefined, ts, subject: subject || undefined, body };

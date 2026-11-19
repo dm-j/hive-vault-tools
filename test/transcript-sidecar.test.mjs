@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { cleanName, localIso, syncAll, syncSession, validateConfig, loadState, saveState } from "../src/transcript/sidecar.mjs";
+import { cleanName, localIso, syncAll, syncSession, validateConfig, loadState, saveState, targetOf } from "../src/transcript/sidecar.mjs";
 import { parseTranscript } from "../src/transcript.mjs";
 
 const IN_SCHEMA = `create table messages_in (id text primary key, seq integer unique, kind text not null, timestamp text not null, status text default 'pending',
@@ -191,4 +191,31 @@ test("config is validated", () => {
   assert.throws(() => validateConfig({ ...ok, groups: [{ id: "../x", writer: "w", agentName: "A" }] }), /plain name/);
   assert.throws(() => validateConfig({ ...ok, groups: [{ id: "ag-1", writer: "Bad Writer", agentName: "A" }] }), /writer id/);
   assert.throws(() => validateConfig({ ...ok, groups: [{ id: "ag-1", writer: "w", agentName: "A" }, { id: "ag-2", writer: "w", agentName: "B" }] }), /twice/);
+});
+
+test("the transcripts directory and writer are configurable; a changed target records everything again in the new place", () => {
+  const w = world();
+  const s = w.session("ag-lumen", "sess-1");
+  s.inbound(2, "2026-11-19T04:15:08Z", { text: "hello", sender: "cli" });
+  s.outbound(3, "2026-11-19T04:15:18Z", { text: "hi" });
+  s.close();
+  const sf = path.join(w.cfg.stateDir, "state.json");
+  let state = loadState(sf, targetOf(w.cfg));
+  assert.equal(syncAll(w.cfg, state).appended, 2);
+  saveState(sf, state);
+  assert.ok(fs.existsSync(path.join(w.cfg.vaultRoot, "Journal/Transcripts/2026/11/18/lumen.md")));       // default location
+  const moved = validateConfig({ ...w.cfg, transcriptsDir: "20-Daily/Transcripts", groups: [{ id: "ag-lumen", writer: "hive-nanotest-lumen", agentName: "Lumen" }] });
+  state = loadState(sf, targetOf(moved));
+  assert.deepEqual(state.sessions, {});                                                                     // cursors belonged to the old target
+  assert.equal(syncAll(moved, state).appended, 2);
+  const text = read(moved, "20-Daily/Transcripts/2026/11/18/hive-nanotest-lumen.md");
+  assert.match(text, /instance: hive-nanotest-lumen/);
+  assert.equal(parseTranscript(text).blocks.length, 2);
+});
+
+test("the transcripts directory must be a plain relative path", () => {
+  const ok = { sessionsDir: "/s", vaultRoot: "/v", stateDir: "/st", timezone: "UTC", groups: [{ id: "ag-1", writer: "w", agentName: "A" }] };
+  for (const bad of ["/etc", "../x", "a/../b", "a//b", "", "a/./b"]) assert.throws(() => validateConfig({ ...ok, transcriptsDir: bad }), /plain relative path/, bad);
+  assert.equal(validateConfig({ ...ok, transcriptsDir: "20-Daily/Transcripts" }).transcriptsDir, "20-Daily/Transcripts");
+  assert.equal(validateConfig(ok).transcriptsDir, "Journal/Transcripts");
 });
