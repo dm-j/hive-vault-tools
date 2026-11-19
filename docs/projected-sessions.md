@@ -97,3 +97,25 @@ Anthropic-style server, and emitted its events (`agent_start` ... `agent_settled
 - **Values**: N for the tail (old responder 12, compiler lane separate), briefing history cap, the deadline, and the responder model (role/conversational-agent).
 - **Transcript sidecar timing**: it reads the same mailbox rows; build after P3 so the record and the tail cannot disagree.
 - **Recall**: the old agent also had a `recall` tool (the Seeker again, model-initiated). Granted as a shim, separate from the automatic briefing.
+
+## 5. Briefing path and debug capture (built 2026-11-18)
+
+**Path.** Container: `projected/brief-client.ts` writes a `brief_request` system message (cue as the briefer should read it, built by
+`briefRequest`) and waits up to 25 s for the answer. Host: `src/modules/briefing` (`brief_request` delivery action) posts it to
+the Seeker's socket (`HIVE_SEEKER_SOCKET`, `~/vault-services/api/seeker.sock`) and writes a `brief_response` with the same request id
+(the lookup the `ncl` client and shims already use). Every failure (not configured, busy, no briefing, timeout, unreachable) is an
+answer with a code, never an exception: the turn goes on with the briefings it has. The agent's container has no network path to
+the Seeker. Logs carry metadata only.
+
+**Debug capture of inference traffic** (to look at what the model was actually sent). Off by default and meant to stay off in production.
+It writes conversation content to disk, which nothing else does.
+
+| What | Switch | Where the files land |
+|---|---|---|
+| Responder (Pi provider) | host env `NANOCLAW_DEBUG_INFERENCE=1` (exactly `1`) | `<session dir>/debug/inference/` on the host (`/workspace/debug/inference` in the container) |
+| Briefer (Seeker) | deployment var `debug_inference: true` (with `seeker: true`) | `~/vault-services/debug/` |
+
+Each call is a pair, `NNNNNN-request.json` (the exact body sent to the router, as parsed JSON) and `NNNNNN-response.json` (the model's
+message with usage), mode 0600, newest 200 files kept. Every spawn with capture on logs a warning; `hive verify` fails if the Seeker's
+capture state differs from the deployment's declaration. Pi's own cache warming (default `idle`, which sends extra requests) is forced
+off in both places: one request per step, ours.

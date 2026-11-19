@@ -7,6 +7,7 @@ import { Type } from "typebox";
 import { Vault } from "../vault.mjs";
 import { QmdSearch } from "../search/qmd.mjs";
 import { validateBriefing, renderBriefing } from "./validate.mjs";
+import { createInferenceTap } from "./debug-tap.mjs";
 
 const text = (t) => ({ content: [{ type: "text", text: t }], details: {} });
 const here = path.dirname(new URL(import.meta.url).pathname);
@@ -125,10 +126,16 @@ export async function runBriefing(request, opts = {}) {
     cwd: "/tmp", agentDir, model, thinkingLevel: "off", modelRuntime, resourceLoader: loader,
     tools: ["search_vault", "read_wikilink", "backlinks", "submit_briefing"],
     sessionManager: SessionManager.inMemory("/tmp"),
-    settingsManager: SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: true, maxRetries: 1 } }),
+    // cacheWarming defaults to "idle" in Pi, which sends extra requests of its own. Never here: one request per step, ours.
+    settingsManager: SettingsManager.inMemory({ cacheWarming: "off", compaction: { enabled: false }, retry: { enabled: true, maxRetries: 1 } }),
   });
+  // Debug only (HIVE_DEBUG_DIR; off by default): keep the exact requests the briefer sent and what it answered.
+  const tap = createInferenceTap(opts.debugDir ?? process.env.HIVE_DEBUG_DIR, `briefer:${modelId}`);
+  const prevPayload = session.agent.onPayload;
+  session.agent.onPayload = async (payload, m) => { const final = (await prevPayload?.(payload, m)) ?? payload; tap.request(final, m); return final; };
   let lastRejection = null;
   session.subscribe((e) => {
+    if (e.type === "message_end" && e.message?.role === "assistant") tap.response(e.message);
     if (e.type === "tool_execution_end" && e.toolName === "submit_briefing" && e.isError) lastRejection = JSON.stringify(e.result ?? "").slice(0, 600);
   });
   try {
