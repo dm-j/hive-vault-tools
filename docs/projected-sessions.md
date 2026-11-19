@@ -163,5 +163,6 @@ Design decisions proposed (to confirm when it is built):
   file is expected to stay unchanged for several messages in a row.
 * **Human edits** (Syncthing, Obsidian) are allowed. A file that no longer validates is not injected; the last valid version is used and the
   problem is logged and shown to the agent. Previous versions are kept by the service (`History/`), cheap and append only.
-* **Open**: whether "session instance" means the agent (one file per writer id, shared by all its conversations; the proposal) or one file per
-  conversation.
+* **Decided (operator, 2026-11-19): one attention file per CONVERSATION**, because conversations can wander. The file is keyed by writer id and
+  conversation name, the same pair as the transcript (`<attention>/<writer-id>/<conversation>.md`), so the two line up and a new
+  conversation starts with an empty file.
