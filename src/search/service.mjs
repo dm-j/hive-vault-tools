@@ -37,6 +37,11 @@ function run(args, env) {
   });
 }
 
+/** Seconds-to-ms delay before the next cycle: the normal interval, doubling per consecutive embed failure up to 15 minutes. */
+export function nextDelayMs(intervalMs, embedFailures) {
+  return Math.min(intervalMs * 2 ** Math.min(embedFailures, 10), 15 * 60 * 1000);
+}
+
 export async function main(env = process.env) {
   const vaultRoot = env.VAULT_ROOT ?? "/vault";
   const index = env.QMD_INDEX ?? "vault";
@@ -66,8 +71,16 @@ export async function main(env = process.env) {
     const e = await run(["--index", index, "embed"], qenv);
     const emb = /Embedded (\d+) chunks from (\d+) documents/.exec(e.out);
     log({ cycle: true, updateOk: u.code === 0, embedOk: e.code === 0, new: changed?.[1], updated: changed?.[2], removed: changed?.[3], embeddedChunks: emb ? Number(emb[1]) : 0 });
+    return e.code === 0;
   };
-  const loop = async () => { while (!stopping) { try { await cycle(); } catch (err) { log({ cycleError: String(err.message).slice(0, 120) }); } await new Promise((r) => setTimeout(r, interval)); } };
+  let embedFailures = 0;
+  const loop = async () => {
+    while (!stopping) {
+      try { embedFailures = (await cycle()) ? 0 : embedFailures + 1; } catch (err) { embedFailures++; log({ cycleError: String(err.message).slice(0, 120) }); }
+      if (embedFailures > 0) log({ embedFailing: true, consecutive: embedFailures, nextInMs: nextDelayMs(interval, embedFailures) });
+      await new Promise((r) => setTimeout(r, nextDelayMs(interval, embedFailures)));
+    }
+  };
   loop();
 }
 

@@ -9,3 +9,11 @@ test("qmd config: one whole-vault collection, gateway as the embedding endpoint,
   for (const g of ["Journal/Transcripts/**", "00-Inbox/**", "**/original.*"]) assert.ok(y.includes(`"${g}"`), g);
   assert.ok(DEFAULT_IGNORE.includes("Knowledge/_Archive/**"));
 });
+
+test("embedding failures back off instead of retrying every interval, and recover at once", async () => {
+  const { nextDelayMs } = await import("../src/search/service.mjs");
+  assert.equal(nextDelayMs(30000, 0), 30000);
+  assert.equal(nextDelayMs(30000, 1), 60000);
+  assert.equal(nextDelayMs(30000, 3), 240000);
+  assert.equal(nextDelayMs(30000, 50), 15 * 60 * 1000);
+});

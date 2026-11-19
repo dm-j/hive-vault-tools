@@ -1,6 +1,6 @@
 # The application image: manager, seeker, search service, embedding gateway. One image, several entrypoints.
 # Fast layer on the qmd base. Reproducible: lockfile install, no network at run time.
-ARG BASE=hive-vault-qmd-base:2.9.0
+ARG BASE=hive-vault-qmd-base:2.9.0-r2
 FROM ${BASE}
 WORKDIR /app
 COPY package.json package-lock.json ./
