@@ -22,7 +22,7 @@ test("anchors: block and heading survive in every form", () => {
   assert.equal(canon("[[Note#Some Heading|alias]]"), "[[Note#Some Heading]]");
   assert.equal(canon("[x](Note.md#Some%20Heading)"), "[[Note#Some Heading]]");
   assert.equal(canon("[[Note#Outer#Inner]]"), "[[Note#Inner]]");
-  assert.deepEqual({ ...n("[[A/B#^x-1]]") }, { ok: true, form: "wikilink", target: "A/B", block: "x-1", heading: null, canonical: "[[A/B#^x-1]]" });
+  assert.deepEqual({ ...n("[[A/B#^x-1]]") }, { ok: true, form: "wikilink", target: "A/B", block: "x-1", heading: null, lines: null, canonical: "[[A/B#^x-1]]" });
 });
 test("table-escaped pipe, backslash separators, doubled slashes, NFC", () => {
   assert.equal(canon("[[A/B\\|alias]]"), "[[A/B]]");

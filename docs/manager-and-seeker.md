@@ -193,3 +193,14 @@ into one canonical form (`[[Folder/Note#^block]]`: no alias, no `.md`, no leadin
 table-escaped pipe), Markdown links (`[text](Folder/Note.md#Heading)`, angle brackets, `%20` escapes, titles), and bare paths or names, with
 or without `.md` and a leading `/`. External links, `..` segments and junk are refused. `parseWikilink` and so `Vault.readLink`, the Seeker's
 `/v1/read` and the briefer's tool `read_wiki_path` (which replaced `read_wikilink`) all accept any of those forms through it.
+
+### Reading any element, with its lines (v0.6.1)
+
+`read_wiki_path` (and `Vault.readLink`, the Seeker's `/v1/read`) read, from one path: a whole note, a heading section (`#Heading`), an
+element by id (`#^id`) or an absolute line range (`#L10`, `#L10-L20`; 1-based, counting the front matter; the form `Heading#^id` also works).
+`src/elements.mjs` finds the element: an id labels a paragraph (trailing id), a list item (with its nested children), a quote block, a heading
+line, or, on a line of its own, the block above it. Quote blocks nest, and a quote can hold a whole other document with its own ids, lists
+and quotes: ids are found at any depth, an inner id reads just its own element, an outer id reads everything it contains (inner ids stay in the
+text). Text comes back raw (quote markers kept) so it can be replaced faithfully. Every result carries `startLine` and `endLine` (absolute,
+inclusive) and, for a block, `idLine` and `blockKind`; they are the addresses a future edit action (replace, insert before or after) will use.
+A duplicate id uses the first and says so. A heading literally named like `L12` loses to the line-range reading.

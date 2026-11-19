@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { normalizeWikiPath } from "./wikipath.mjs";
+import { findBlock, findSection, findRange } from "./elements.mjs";
 
 const SKIP_DIRS = new Set([".git", ".obsidian", ".stfolder", ".stversions", ".syncthing", "node_modules"]);
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
@@ -29,7 +30,7 @@ export function parseFrontmatter(text) {
 // Any form of a vault path (see wikipath.mjs) -> { target, block, heading }, or null when it is not one.
 export function parseWikilink(raw) {
   const n = normalizeWikiPath(raw);
-  return n.ok ? { target: n.target, block: n.block, heading: n.heading } : null;
+  return n.ok ? { target: n.target, block: n.block, heading: n.heading, ...(n.lines ? { lines: n.lines } : {}) } : null;
 }
 
 export function findWikilinks(text) {
@@ -120,58 +121,53 @@ export class Vault {
     return { ok: true, note, via, ambiguous: hits.length > 1 ? hits.map((h) => h.rel) : undefined };
   }
 
-  static blockOf(lines, id) {
-    const re = new RegExp(`(^|\\s)\\^${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`);
-    const i = lines.findIndex((l) => re.test(l));
-    if (i < 0) return null;
-    // a standalone "^id" line labels the paragraph above it (Obsidian allows a blank line between, as for quote blocks)
-    if (lines[i].trim() === `^${id}`) {
-      let e = i - 1;
-      while (e >= 0 && lines[e].trim() === "") e--;
-      if (e < 0) return "";
-      let s = e;
-      while (s > 0 && lines[s - 1].trim() !== "") s--;
-      return lines.slice(s, e + 1).join("\n");
-    }
-    return lines[i].replace(re, "").trim();
-  }
+  static blockOf(lines, id) { return findBlock(lines, id)?.text ?? null; }
+  static sectionOf(lines, heading) { return findSection(lines, heading)?.text ?? null; }
 
-  static sectionOf(lines, heading) {
-    const want = heading.toLowerCase().trim();
-    const i = lines.findIndex((l) => /^#{1,6}\s/.test(l) && l.replace(/^#+\s*/, "").trim().toLowerCase() === want);
-    if (i < 0) return null;
-    const level = /^#+/.exec(lines[i])[0].length;
-    let e = i + 1;
-    while (e < lines.length && !(/^#{1,6}\s/.test(lines[e]) && /^#+/.exec(lines[e])[0].length <= level)) e++;
-    return lines.slice(i, e).join("\n");
-  }
-
-  // Resolve and read a wikilink. Returns { ok, path, status, text, notes[] } or { ok:false, error }.
+  // Resolve and read a wikilink or any other form of a vault path (wikipath.mjs). Returns
+  //   { ok, path, kind, status, notes[], truncated, text, startLine, endLine, idLine? }
+  // or { ok:false, error }. Lines are absolute in the file (1-based, inclusive, counting the front matter), so an edit can target exactly
+  // what was read. kind: note | section | block (with blockKind) | lines.
   readLink(raw, { maxChars = 6000 } = {}) {
     const p = parseWikilink(raw);
-    if (!p) return { ok: false, error: `not a wikilink: ${raw}` };
+    if (!p) return { ok: false, error: `not a vault path or wikilink: ${raw}` };
     const r = this.resolveTarget(p.target);
     if (!r.ok) return r;
     const text = this.readText(r.note);
-    const { body } = parseFrontmatter(text);
+    const { body, bodyStartLine } = parseFrontmatter(text);
+    const off = bodyStartLine - 1;
     const lines = body.split(/\r?\n/);
-    let out, kind = "note";
-    if (p.block) {
-      out = Vault.blockOf(lines, p.block);
-      if (out == null) return { ok: false, error: `block ^${p.block} not found in ${r.note.rel}` };
-      kind = "block";
-    } else if (p.heading) {
-      out = Vault.sectionOf(lines, p.heading);
-      if (out == null) return { ok: false, error: `heading "${p.heading}" not found in ${r.note.rel}` };
-      kind = "section";
-    } else out = body;
+    const all = text.split(/\r?\n/);
     const notes = [];
+    let out, kind = "note", startLine, endLine, idLine, blockKind;
+    if (p.block) {
+      const f = findBlock(lines, p.block);
+      if (!f) return { ok: false, error: `block ^${p.block} not found in ${r.note.rel}` };
+      out = f.text; kind = "block"; blockKind = f.kind;
+      startLine = off + f.start + 1; endLine = off + f.end + 1; idLine = off + f.idLine + 1;
+      if (f.count > 1) notes.push(`id ^${p.block} occurs ${f.count} times; used the first`);
+      if (f.kind === "empty") notes.push(`^${p.block} labels nothing (no block above it)`);
+    } else if (p.heading) {
+      const f = findSection(lines, p.heading);
+      if (!f) return { ok: false, error: `heading "${p.heading}" not found in ${r.note.rel}` };
+      out = f.text; kind = "section"; startLine = off + f.start + 1; endLine = off + f.end + 1;
+    } else if (p.lines) {
+      const f = findRange(all, p.lines.start, p.lines.end);
+      if (!f) return { ok: false, error: `lines ${p.lines.start}-${p.lines.end} are outside ${r.note.rel}` };
+      out = f.text; kind = "lines"; startLine = f.start + 1; endLine = f.end + 1;
+      if (f.clamped) notes.push(`the note ends at line ${endLine}`);
+    } else {
+      out = body; startLine = off + 1; endLine = Math.max(off + 1, off + lines.length - (lines[lines.length - 1] === "" ? 1 : 0));
+    }
     const st = r.note.fm.status;
     if (st && st !== "active") notes.push(`status: ${st}${r.note.fm.superseded_by ? ` (superseded_by ${r.note.fm.superseded_by})` : ""}`);
     if (r.via === "redirect") notes.push("followed a redirect");
     if (r.ambiguous) notes.push(`ambiguous name; also matches: ${r.ambiguous.slice(1).join(", ")}`);
     const truncated = out.length > maxChars;
-    return { ok: true, path: r.note.rel, kind, status: st ?? "active", notes, truncated, text: truncated ? out.slice(0, maxChars) + "\n[truncated]" : out };
+    return {
+      ok: true, path: r.note.rel, kind, ...(blockKind ? { blockKind } : {}), status: st ?? "active", notes, truncated,
+      text: truncated ? out.slice(0, maxChars) + "\n[truncated]" : out, startLine, endLine, ...(idLine ? { idLine } : {}),
+    };
   }
 
   // Does every part of this wikilink resolve? (used to verify citations)
