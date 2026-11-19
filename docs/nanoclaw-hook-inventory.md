@@ -46,6 +46,15 @@ Shims and grants are ported (not yet committed or released at the time of writin
 - GAP 1 is closed by `src/spawn-prepare.ts` (one new file, one line in `spawnContainer`). One import line in the container's tool barrel. These are the only core edits.
 - Documented in the fork at `docs/shims.md`.
 
+## Port status: Pi, briefing and projected sessions (2026-11-18)
+
+Core edits made for projected sessions (all additive, none changes behaviour when unused):
+- `poll-loop.ts`: two lines. `messages: keep` on the initial `query()` input and `query.noteMessages?.(keep)` before a follow-up `push()`.
+- `providers/types.ts`: optional `QueryInput.messages` and `AgentQuery.noteMessages` (the structured rows behind a prompt).
+- `db/messages-out.ts`: `onMessageOut(observer)`, called after a row is queued; an observer that throws is ignored.
+- `mcp-tools/server.ts`: `listRegisteredTools()` so a provider can run the registered tools in-process.
+Everything else is new files: providers/pi.ts (+ contract, debug tap), projected/*, host modules `briefing` and `projected`, host provider config.
+
 ## Real size of the patch series
 
 Four generic hooks, each small and arguably upstreamable: (1) spawn-time file contribution, (2) post-route observation or a

@@ -1,6 +1,6 @@
 # Projected sessions (design, 2026-11-18)
 
-Status: approved 2026-11-18 (Pi for every agent, Lumen included; rebuild each turn; briefing with a deadline). P2 (context assembler) built; P1, P3 to P5 not yet. Source of the behaviour: `dm-j/lumen-nanoclaw` (`src/modules/projected-sessions/`, `container/agent-runner/src/projected-sessions.ts`).
+Status: approved 2026-11-18 (Pi for every agent, Lumen included; rebuild each turn; briefing with a deadline). P1 (Pi provider), P2 (assembler), P3 (briefing path) and P4 (integration) built and tested against fakes; P5 (deploy, trial agent) not yet. Source of the behaviour: `dm-j/lumen-nanoclaw` (`src/modules/projected-sessions/`, `container/agent-runner/src/projected-sessions.ts`).
 Target: `dm-j/hive-nanoclaw`, branch `hive`. Context: docs/nanoclaw-integration.md (build strategy, cache-aware context, hook inventory).
 
 ## 1. What a projected session is
@@ -119,3 +119,23 @@ Each call is a pair, `NNNNNN-request.json` (the exact body sent to the router, a
 message with usage), mode 0600, newest 200 files kept. Every spawn with capture on logs a warning; `hive verify` fails if the Seeker's
 capture state differs from the deployment's declaration. Pi's own cache warming (default `idle`, which sends extra requests) is forced
 off in both places: one request per step, ours.
+
+## 6. Integration (P4, built 2026-11-18)
+
+**Switch.** `ncl projected enable --group <id> [--n 12 --cueTurns 5 --keep 3 --retention window|count --ttlMs 180000 --briefDeadlineMs 25000]`
+(`disable`, `show`). Settings live in the central DB (`projected_settings`, module migration); the host writes `projected.json` into the session
+directory at spawn (and removes it when disabled); the Pi provider reads it. Validation refuses `n < cueTurns`. The group must also use provider `pi`.
+The `brief_request` host action answers `forbidden` for a group that is not projected.
+
+**Per turn, in the container** (`providers/pi.ts` + `projected/session.ts`):
+1. The poll loop hands the provider the structured rows behind each prompt (`QueryInput.messages`, `AgentQuery.noteMessages`); they become turns
+   (sender, time, text). Echo rows are not turns. A prompt with no rows (a retry nudge) becomes a `System` turn that also shows the undelivered previous reply.
+2. The cue (last `cueTurns` turns + last `keep` briefings + the new message) goes to the Seeker via `brief_request`, with the deadline. Failure keeps the stored briefings.
+3. The assembler builds tail + briefings + new message (router plan probe, sawtooth, cue invariant) and a **fresh Pi session** is opened with that as its single user message.
+4. What the agent says is recorded as it is queued for delivery (`onMessageOut` observer), as `Name → Destination` turns.
+5. State (turns, up to 24 briefings, tail anchor) is persisted in the mailbox key-value state `projected:v1`.
+
+**Stale-while-revalidate is simpler than designed**: the deadline is the host's own Seeker call deadline, so a briefing that misses it is lost, and the
+next turn simply asks again with a newer cue. Revisit if timeouts turn out to be common.
+
+**Not yet**: external MCP servers; images and attachments in turns (text only); the transcript sidecar; a Lumen-style recall tool.
