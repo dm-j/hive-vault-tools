@@ -159,7 +159,8 @@ Design decisions proposed (to confirm when it is built):
   a full band is refused with the band's current subjects, so the agent decides what to drop; nothing is evicted silently.
 * **Injection**: the Pi provider reads the file at each wake and renders it deterministically (byte-stable) between the briefings and the tail,
   in `> ` quote blocks marked as the agent's own notes (they may hold text derived from untrusted messages). An edit during a turn takes
-  effect on the next turn. Because it sits before the tail, an edit breaks the cache from that point on; edits are infrequent.
+  effect on the next turn. Because it sits before the tail, an edit breaks the cache from that point on; the operator accepts this, since the
+  file is expected to stay unchanged for several messages in a row.
 * **Human edits** (Syncthing, Obsidian) are allowed. A file that no longer validates is not injected; the last valid version is used and the
   problem is logged and shown to the agent. Previous versions are kept by the service (`History/`), cheap and append only.
 * **Open**: whether "session instance" means the agent (one file per writer id, shared by all its conversations; the proposal) or one file per
