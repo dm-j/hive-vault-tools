@@ -67,3 +67,21 @@ test("a digest can cite a transcript block and the Vault resolves it", () => {
   const r = new Vault(root).readLink(`[[${a.path.replace(/\.md$/, "")}#^${a.id}]]`);
   assert.match(JSON.stringify(r), /Pathology/);
 });
+
+test("an agent's messages carry its full agent id in the header and at the start of the block id", () => {
+  const root = tmp();
+  const m = { instance: "hive-nanotest-lumen", from: "Lumen", fromId: "hive-nanotest-lumen", to: "DMJ", ts: "2026-11-19T01:17:25-06:00", subject: "Embodiment ID", body: "Hello." };
+  assert.equal(blockId(m), "hive-nanotest-lumen-dmj-20261119t011725-0600");
+  const r = appendMessage(root, m);
+  const txt = fs.readFileSync(path.join(root, r.path), "utf8");
+  assert.match(txt, /> \*\*Lumen \(hive-nanotest-lumen\) → DMJ - 2026-11-19T01:17:25-06:00\*\* Embodiment ID\n> Hello\.\n\n\^hive-nanotest-lumen-dmj-20261119t011725-0600\n/);
+  assert.equal(appendMessage(root, m).status, "duplicate");
+  const a2a = appendMessage(root, { instance: "hive-nanotest-lumen", from: "Dispatcher", fromId: "hive-nanotest-dispatcher", to: "Lumen", toId: "hive-nanotest-lumen", ts: "2026-11-19T01:18:00-06:00", body: "Done." });
+  assert.match(fs.readFileSync(path.join(root, a2a.path), "utf8"), /> \*\*Dispatcher \(hive-nanotest-dispatcher\) → Lumen \(hive-nanotest-lumen\) - /);
+  const { blocks, problems } = parseTranscript(fs.readFileSync(path.join(root, r.path), "utf8"));
+  assert.deepEqual(problems, []);
+  assert.deepEqual(blocks.map((b) => [b.from, b.fromId, b.to, b.toId]), [["Lumen", "hive-nanotest-lumen", "DMJ", undefined], ["Dispatcher", "hive-nanotest-dispatcher", "Lumen", "hive-nanotest-lumen"]]);
+  assert.throws(() => appendMessage(root, { ...m, fromId: "Not An Id" }), /agent id/);
+  // a human has no id, and the id of a message from one is just the name and the time
+  assert.equal(blockId({ from: "DMJ", ts: "2026-11-19T01:17:25-06:00" }), "dmj-20261119t011725-0600");
+});

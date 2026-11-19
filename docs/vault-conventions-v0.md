@@ -168,8 +168,11 @@ Citations into a sealed transcript are stable because the file never changes.
   **block id** that is unique within the vault: `^<event-id>` (event ids already
   required by v0.5). Blocks are never renumbered. A correction is a new record
   that references the old block.
-- **Record format (settles Q8).** One message is one Markdown quote block followed by a standalone block id line:
-  `> **Lumen → DMJ - 2026-11-16T07:15:00-06:00** Optional subject`, the body as `>` lines, a blank line, `^lumen--dmj-20261116t071500-0600`.
+- **Record format (settles Q8; agent ids added 2026-11-19).** One message is one Markdown quote block followed by a standalone block id line:
+  `> **Lumen (hive-nanotest-lumen) → DMJ - 2026-11-19T01:17:25-06:00** Optional subject`, the body as `>` lines, a blank line,
+  `^hive-nanotest-lumen-dmj-20261119t011725-0600`. An agent's name is followed by its **full agent id** (`{server}-{deployment user}-{agent}`,
+  the writer id), on both sides of agent-to-agent traffic; a human has a name only. The block id is the sender's id (a human's
+  name), `-`, the recipient, `-`, the time. Records written without an agent id keep the older `lumen--dmj-...` form.
   Messages only (user, agent, agent-to-agent), never tool calls. Times are local with their UTC offset. The id is the
   sender (`--recipient` when there is one) plus the local timestamp, `-0600` for a negative offset, `p0100` for a
   positive one, `z` for UTC; a same-second collision from one sender gets `-2`, `-3`. Ids are unique within their file,

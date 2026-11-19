@@ -13,7 +13,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { appendMessage, checkTranscriptsDir, DEFAULT_TRANSCRIPTS_DIR } from "../transcript.mjs";
+import { appendMessage, checkTranscriptsDir, DEFAULT_TRANSCRIPTS_DIR, slug } from "../transcript.mjs";
 
 const DIR_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const WRITER_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -53,6 +53,9 @@ function parse(content) {
 }
 const textOf = (c) => String(c.text ?? c.message ?? c.prompt ?? "").trim();
 
+/** The full id of another agent in this deployment: `<idPrefix>-<its name>` (server and deployment user are shared). Absent without a prefix. */
+const peerId = (ctx, name) => (ctx.idPrefix && slug(name) ? `${ctx.idPrefix}-${slug(name)}` : undefined);
+
 /** One inbound row as a record, or null when it is not conversation. */
 export function inboundRecord(row, ctx) {
   if (!CHAT_KINDS.has(row.kind) || row.channel_type === "session-echo") return null;
@@ -62,7 +65,8 @@ export function inboundRecord(row, ctx) {
   const name = (n) => ctx.names[n] ?? n;
   if (row.channel_type === "agent") {
     const dest = ctx.destinations.find((d) => d.agent_group_id && d.agent_group_id === row.platform_id);
-    return { from: cleanName(name(dest?.display_name ?? c.sender), "Agent"), to: ctx.agentName, ts: row.timestamp, body };
+    const from = cleanName(name(dest?.display_name ?? c.sender), "Agent");
+    return { from, fromId: peerId(ctx, from), to: ctx.agentName, toId: ctx.agentId, ts: row.timestamp, body };
   }
   const sender = c.sender || c.author?.fullName || c.author?.userName || "Unknown";
   return { from: cleanName(name(sender), "Unknown"), ts: row.timestamp, body };
@@ -76,7 +80,8 @@ export function outboundRecord(row, ctx) {
   if (!body) return null;
   const dest = ctx.destinations.find((d) => (d.agent_group_id ? d.agent_group_id === row.platform_id : d.channel_type === row.channel_type && d.platform_id === row.platform_id));
   const label = dest?.display_name ?? dest?.name ?? row.channel_type;
-  return { from: ctx.agentName, to: label ? cleanName(ctx.names[label] ?? label, undefined) : undefined, ts: row.timestamp, body };
+  const to = label ? cleanName(ctx.names[label] ?? label, undefined) : undefined;
+  return { from: ctx.agentName, fromId: ctx.agentId, to, toId: to && dest?.agent_group_id ? peerId(ctx, to) : undefined, ts: row.timestamp, body };
 }
 
 function openRo(file) {
@@ -121,7 +126,7 @@ export function syncSession({ sessionDir, group, cfg, cursor }) {
     outRows = dbOut.prepare("select id, seq, kind, timestamp, channel_type, platform_id, content from messages_out where seq > ? order by seq limit ?").all(result.cursor.out, BATCH);
   } finally { dbOut.close(); }
 
-  const ctx = { agentName: cleanName(group.agentName, "Agent"), names: cfg.names ?? {}, destinations };
+  const ctx = { agentName: cleanName(group.agentName, "Agent"), agentId: group.writer, idPrefix: cfg.idPrefix, names: cfg.names ?? {}, destinations };
   const items = [
     ...inRows.map((r) => ({ side: "in", seq: r.seq, ts: r.timestamp, rec: inboundRecord(r, ctx) })),
     ...outRows.map((r) => ({ side: "out", seq: r.seq, ts: r.timestamp, rec: outboundRecord(r, ctx) })),
@@ -187,15 +192,16 @@ export function validateConfig(raw) {
     if (seen.has(g.writer)) throw new Error(`writer id ${g.writer} is used twice: one writer per transcript file`);
     seen.add(g.writer);
   }
+  if (cfg.idPrefix != null && !/^[a-z0-9][a-z0-9-]{0,40}$/.test(cfg.idPrefix)) throw new Error("config.idPrefix must be lowercase letters, digits and hyphens (server and deployment user)");
   cfg.transcriptsDir = checkTranscriptsDir(cfg.transcriptsDir ?? DEFAULT_TRANSCRIPTS_DIR);
   cfg.names = cfg.names && typeof cfg.names === "object" ? cfg.names : {};
   cfg.pollMs = Number.isInteger(cfg.pollMs) && cfg.pollMs >= 500 ? cfg.pollMs : 5000;
   return cfg;
 }
 
-/** What the cursors are about: where the records go and under which writer ids. If it changes, everything is recorded again there. */
+/** What the cursors are about: the record format (v2: agent ids in headers and block ids), where records go and under which writer ids. If it changes, everything is recorded again. */
 export function targetOf(cfg) {
-  return `${cfg.transcriptsDir}|${cfg.groups.map((g) => g.writer).sort().join(",")}`;
+  return `v2|${cfg.transcriptsDir}|${cfg.idPrefix ?? ""}|${cfg.groups.map((g) => g.writer).sort().join(",")}`;
 }
 
 export function loadState(file, target) {

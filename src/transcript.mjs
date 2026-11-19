@@ -14,7 +14,7 @@ const TS_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(Z|[+-]\d{2}:\d{2
 const INSTANCE_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const HEADER_RE = /^> \*\*(.+?) - (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2}))\*\*(?: (.+))?$/;
 
-const slug = (s) => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+export const slug = (s) => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 const oneLine = (s) => typeof s === "string" && s.trim() && !/[\r\n]/.test(s) && !s.includes("*");
 
 export function parseTs(ts) {
@@ -27,10 +27,12 @@ export function parseTs(ts) {
 }
 
 // Obsidian block ids allow letters, digits and hyphens only. Negative offsets keep their hyphen; positive use "p", UTC "z".
-export function blockId({ from, to, ts }) {
+// With the sender's full agent id (`fromId`, e.g. hive-nanotest-lumen) the id is `<fromId>-<recipient>-<time>`; without one it is the older
+// `<sender>--<recipient>-<time>`.
+export function blockId({ from, fromId, to, ts }) {
   const t = parseTs(ts);
   const off = t.off === "Z" ? "z" : (t.off[0] === "-" ? "-" : "p") + t.off.slice(1).replace(":", "");
-  const who = slug(from) + (to ? "--" + slug(to) : "");
+  const who = fromId ? slug(fromId) + (to ? "-" + slug(to) : "") : slug(from) + (to ? "--" + slug(to) : "");
   if (!who) throw new Error("sender name has no usable characters");
   return `${who}-${t.y}${t.mo}${t.d}t${t.h}${t.mi}${t.s}${off}`.replace(/--+(?=\d)/, "-");
 }
@@ -48,8 +50,11 @@ export function transcriptPath(instance, ts, dir = DEFAULT_TRANSCRIPTS_DIR) {
   return `${checkTranscriptsDir(dir)}/${t.y}/${t.mo}/${t.d}/${instance}.md`;
 }
 
-export function renderBlock({ from, to, ts, subject, body, id }) {
-  const head = `> **${from}${to ? ` → ${to}` : ""} - ${ts}**${subject ? ` ${subject}` : ""}`;
+const AGENT_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const withId = (name, id) => (id ? `${name} (${id})` : name);
+
+export function renderBlock({ from, fromId, to, toId, ts, subject, body, id }) {
+  const head = `> **${withId(from, fromId)}${to ? ` → ${withId(to, toId)}` : ""} - ${ts}**${subject ? ` ${subject}` : ""}`;
   const lines = body.split("\n").map((l) => (l ? `> ${l}` : ">"));
   return `${head}\n${lines.join("\n")}\n\n^${id}\n`;
 }
@@ -68,8 +73,13 @@ export function parseTranscript(text) {
     if (!h) { problems.push(`line ${start + 1}: quote block without a header`); continue; }
     if (!idm) { problems.push(`line ${start + 1}: block has no id`); continue; }
     const [, who, ts, subject] = h;
-    const [from, to] = who.split(" → ");
-    blocks.push({ id: idm[1], from, to, ts, subject, body: quote.slice(1).map((l) => l.replace(/^> ?/, "")).join("\n"), line: start + 1 });
+    const [fromRaw, toRaw] = who.split(" → ");
+    const split = (raw) => {
+      const m = raw === undefined ? null : /^(.*\S) \(([a-z0-9][a-z0-9-]{0,63})\)$/.exec(raw);
+      return m ? [m[1], m[2]] : [raw, undefined];
+    };
+    const [from, fromId] = split(fromRaw), [to, toId] = split(toRaw);
+    blocks.push({ id: idm[1], from, fromId, to, toId, ts, subject, body: quote.slice(1).map((l) => l.replace(/^> ?/, "")).join("\n"), line: start + 1 });
     i = j + 1;
   }
   return { blocks, problems };
@@ -77,7 +87,8 @@ export function parseTranscript(text) {
 
 // Append one message. Returns {status: "appended"|"duplicate", id, path}. Never rewrites earlier content.
 export function appendMessage(vaultRoot, msg, opts = {}) {
-  const { instance, from, to, ts, subject } = msg;
+  const { instance, from, to, ts, subject, fromId, toId } = msg;
+  for (const [k, v] of [["fromId", fromId], ["toId", toId]]) if (v != null && !AGENT_ID_RE.test(v)) throw new Error(`${k} must be a lowercase agent id (letters, digits, hyphens)`);
   if (!INSTANCE_RE.test(instance ?? "")) throw new Error("instance (writer id) must be lowercase letters, digits and hyphens");
   if (!oneLine(from)) throw new Error("from must be a single-line name without asterisks");
   if (to != null && !oneLine(to)) throw new Error("to must be a single-line name without asterisks");
@@ -89,14 +100,14 @@ export function appendMessage(vaultRoot, msg, opts = {}) {
 
   const rel = transcriptPath(instance, ts, opts.dir);
   const abs = path.join(vaultRoot, rel);
-  const base = blockId({ from, to, ts });
-  const fields = { from, to: to || undefined, ts, subject: subject || undefined, body };
+  const base = blockId({ from, fromId, to, ts });
+  const fields = { from, fromId: fromId || undefined, to: to || undefined, toId: toId || undefined, ts, subject: subject || undefined, body };
   const existing = fs.existsSync(abs) ? fs.readFileSync(abs, "utf8") : null;
   const taken = new Map(existing ? parseTranscript(existing).blocks.map((b) => [b.id, b]) : []);
   let id = base;
   for (let n = 2; taken.has(id); n++) {
     const b = taken.get(id);
-    if (b.from === from && (b.to ?? undefined) === fields.to && b.ts === ts && (b.subject ?? undefined) === fields.subject && b.body === body) return { status: "duplicate", id, path: rel };
+    if (b.from === from && (b.fromId ?? undefined) === fields.fromId && (b.to ?? undefined) === fields.to && (b.toId ?? undefined) === fields.toId && b.ts === ts && (b.subject ?? undefined) === fields.subject && b.body === body) return { status: "duplicate", id, path: rel };
     id = `${base}-${n}`;
   }
   const block = renderBlock({ ...fields, id });

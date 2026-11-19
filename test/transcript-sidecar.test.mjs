@@ -219,3 +219,25 @@ test("the transcripts directory must be a plain relative path", () => {
   assert.equal(validateConfig({ ...ok, transcriptsDir: "20-Daily/Transcripts" }).transcriptsDir, "20-Daily/Transcripts");
   assert.equal(validateConfig(ok).transcriptsDir, "Journal/Transcripts");
 });
+
+test("full agent ids: the agent's own messages, and agent-to-agent traffic with both ids", () => {
+  const w = world();
+  const cfg = validateConfig({ ...w.cfg, idPrefix: "hive-nanotest", groups: [{ id: "ag-lumen", writer: "hive-nanotest-lumen", agentName: "Lumen" }] });
+  const s = w.session("ag-lumen", "sess-1");
+  s.destination({ name: "cli", display_name: "CLI", type: "channel", channel_type: "cli", platform_id: "local" });
+  s.destination({ name: "routine", display_name: "Routine", type: "agent", agent_group_id: "ag-routine" });
+  s.inbound(2, "2026-11-19T07:17:25Z", { text: "hi", sender: "cli" });
+  s.outbound(3, "2026-11-19T07:17:30Z", { text: "hello" });
+  s.outbound(5, "2026-11-19T07:18:00Z", { text: "set a reminder" }, { channel_type: "agent", platform_id: "ag-routine" });
+  s.inbound(6, "2026-11-19T07:18:10Z", { text: "done", sender: "Routine" }, { channel_type: "agent", platform_id: "ag-routine" });
+  s.close();
+  assert.equal(syncAll(cfg, loadState(path.join(cfg.stateDir, "state.json"), targetOf(cfg))).appended, 4);
+  const text = read(cfg, "Journal/Transcripts/2026/11/19/hive-nanotest-lumen.md");
+  assert.match(text, /> \*\*DMJ - 2026-11-19T01:17:25-06:00\*\*/);                                       // a human: name only
+  assert.match(text, /> \*\*Lumen \(hive-nanotest-lumen\) → DMJ - 2026-11-19T01:17:30-06:00\*\*/);
+  assert.match(text, /\^hive-nanotest-lumen-dmj-20261119t011730-0600\n/);
+  assert.match(text, /> \*\*Lumen \(hive-nanotest-lumen\) → Routine \(hive-nanotest-routine\) - /);
+  assert.match(text, /> \*\*Routine \(hive-nanotest-routine\) → Lumen \(hive-nanotest-lumen\) - /);
+  assert.notEqual(targetOf(cfg), targetOf({ ...cfg, idPrefix: undefined }));
+  assert.throws(() => validateConfig({ ...w.cfg, idPrefix: "Bad Prefix" }), /idPrefix/);
+});

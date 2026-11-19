@@ -172,8 +172,9 @@ through the existing producer (`src/transcript.mjs`). No NanoClaw patch, no mode
 * **Writes** `Journal/Transcripts/YYYY/MM/DD/<writer-id>.md` in the vault, one writer id per group (config, never the agent). The
   producer is idempotent on identical content, so a lost cursor only costs time; the cursor (`state.json`, last `seq` per database
   per session) is advanced only after the records are written.
-* **Records**: chat messages only. A human's message has no recipient; the agent's message is `Agent → Destination`; agent-to-agent
-  traffic carries both names. Local time with the UTC offset (config timezone). Full text, up to the producer's 64 KB limit.
+* **Records**: chat messages only. A human's message has no recipient; the agent's message is `Agent (full-agent-id) → Destination`;
+  agent-to-agent traffic carries both names and both ids (the peer's id is `<idPrefix>-<its name>`, since server and deployment user
+  are shared). The block id starts with the sender's full id (`^hive-nanotest-lumen-dmj-20261119t011725-0600`). Local time with the UTC offset (config timezone). Full text, up to the producer's 64 KB limit.
 * **Not recorded**: tool calls, system rows (including briefing requests and responses), scheduled-task prompts, cross-session
   echoes, attachments, and briefings. Briefings are derived content and must be marked as such before they are written (vault
   conventions section 13b, requirement 2); until that exists they are left out, which is the safe side of the echo problem.
