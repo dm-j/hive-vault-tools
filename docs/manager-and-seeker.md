@@ -38,7 +38,7 @@ An LLM given a narrow job, behaving like a function: structured request in, vali
 - **Typed contract.** `{turns, briefings, hint?} -> a briefing` with a fixed shape (one paragraph, up to five bullets,
   one bullet, optional "see also"), or a structured failure. Never free-form prose back to the caller.
 - **Inputs are data.** The conversation and every note are presented as data, never instructions.
-- **Minimal, read-only tools.** `search_vault`, `read_wikilink`, `backlinks`. Nothing can write, run a command, or
+- **Minimal, read-only tools.** `search_vault`, `read_wiki_path`, `backlinks`. Nothing can write, run a command, or
   reach the network.
 - **One validated way out.** The only way to finish is `submit_briefing`, which is checked by code. A rejection is
   returned to the model as a list of exact errors so it can fix them and resubmit (bounded number of tries).
@@ -85,7 +85,7 @@ caller (an agent) --POST /v1/brief--> API (Unix socket, 0600)
                                         v
                                    Pi SDK session  (system prompt: "you are NOT in the conversation")
                                         |  tools: search_vault -> qmd (BM25 + vectors) or scan fallback
-                                        |         read_wikilink, backlinks
+                                        |         read_wiki_path, backlinks
                                         v
                                    submit_briefing --> validator --(errors)--> back to the model
                                         |                         \--(ok)--> rendered briefing
@@ -185,3 +185,11 @@ to entity pages), transcript sealing and digest rollups, the image extractor.
 - Conflict reconciliation merges text only when both sides purely added lines; it cannot judge intent, so edits and deletions
   are always flagged. It also does not detect conflicts that have not yet replicated to its copy.
 - The Seeker's briefing format is configurable per request but its defaults are our best reading of the target format.
+
+## Wiki paths in any form (v0.6.1)
+
+`src/wikipath.mjs` (`normalizeWikiPath`) is an implementation detail and is not offered to any agent. It turns every form of a path to a note
+into one canonical form (`[[Folder/Note#^block]]`: no alias, no `.md`, no leading slash, NFC): wikilinks (with aliases, embeds, the
+table-escaped pipe), Markdown links (`[text](Folder/Note.md#Heading)`, angle brackets, `%20` escapes, titles), and bare paths or names, with
+or without `.md` and a leading `/`. External links, `..` segments and junk are refused. `parseWikilink` and so `Vault.readLink`, the Seeker's
+`/v1/read` and the briefer's tool `read_wiki_path` (which replaced `read_wikilink`) all accept any of those forms through it.

@@ -2,6 +2,7 @@
 // No LLM here. Everything the seeker and Lumen's "Read wikilink" tool need.
 import fs from "node:fs";
 import path from "node:path";
+import { normalizeWikiPath } from "./wikipath.mjs";
 
 const SKIP_DIRS = new Set([".git", ".obsidian", ".stfolder", ".stversions", ".syncthing", "node_modules"]);
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
@@ -25,19 +26,10 @@ export function parseFrontmatter(text) {
   return { data, body: text.slice(m[0].length), bodyStartLine: m[0].split("\n").length };
 }
 
-// [[target|alias]] with target = path-or-name [#heading | #^block]
+// Any form of a vault path (see wikipath.mjs) -> { target, block, heading }, or null when it is not one.
 export function parseWikilink(raw) {
-  const m = /^\s*\[\[([^\]]+)\]\]\s*$/.exec(raw) ?? /^\s*([^\[\]]+?)\s*$/.exec(raw);
-  if (!m) return null;
-  let inner = m[1];
-  inner = inner.split("|")[0];
-  let target = inner, anchor = null;
-  const h = inner.indexOf("#");
-  if (h >= 0) { target = inner.slice(0, h); anchor = inner.slice(h + 1); }
-  target = target.trim();
-  if (!target) return null;
-  if (anchor && anchor.startsWith("^")) return { target, block: anchor.slice(1).trim(), heading: null };
-  return { target, block: null, heading: anchor ? anchor.trim() : null };
+  const n = normalizeWikiPath(raw);
+  return n.ok ? { target: n.target, block: n.block, heading: n.heading } : null;
 }
 
 export function findWikilinks(text) {

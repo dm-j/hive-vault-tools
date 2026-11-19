@@ -36,10 +36,10 @@ export function seekerTools({ vault, searcher, context, format, state, maxToolCa
       },
     });
     pi.registerTool({
-      name: "read_wikilink",
-      label: "Read wikilink",
-      description: "Read what a wikilink points to: a whole note, a heading section, or a single block. Use the same form you would cite, e.g. [[Dr Sarah Chen#^a1]].",
-      parameters: Type.Object({ link: Type.String({ description: "a wikilink such as [[Note#^block]]" }) }),
+      name: "read_wiki_path",
+      label: "Read wiki path",
+      description: "Read what a path in the vault points to: a whole note, a heading section, or a single block. Any form works: [[Dr Sarah Chen#^a1]], [text](Folder/Note.md#Heading), or a bare Folder/Note, with or without .md and with or without a leading slash.",
+      parameters: Type.Object({ link: Type.String({ description: "a wikilink, a Markdown link or a bare path, e.g. [[Note#^block]] or Folder/Note#Heading" }) }),
       async execute(_id, p) {
         guardBudget();
         const r = vault.readLink(p.link);
@@ -125,7 +125,7 @@ export async function runBriefing(request, opts = {}) {
   await loader.reload();
   const { session } = await createAgentSession({
     cwd: "/tmp", agentDir, model, thinkingLevel: "off", modelRuntime, resourceLoader: loader,
-    tools: ["search_vault", "read_wikilink", "backlinks", "submit_briefing"],
+    tools: ["search_vault", "read_wiki_path", "backlinks", "submit_briefing"],
     sessionManager: SessionManager.inMemory("/tmp"),
     // cacheWarming defaults to "idle" in Pi, which sends extra requests of its own. Never here: one request per step, ours.
     settingsManager: SettingsManager.inMemory({ cacheWarming: "off", compaction: { enabled: false }, retry: { enabled: true, maxRetries: 1 } }),
