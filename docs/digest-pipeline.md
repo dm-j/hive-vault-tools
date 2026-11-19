@@ -151,9 +151,12 @@ hyphens, up to 64 characters). Migration: the two existing files named `lumen.md
 Decided: quarters; the Thursday rule; oldest and newest undigested day per run; import the old records as the base; ambiguity resolved
 by the user through the conversational agent; writer ids as in 5b; entity creation at three or more blind links in total, else one random.
 
+Also decided (operator, 2026-11-19): the folder map in section 2 for nanotest, as proposed (numbering stays; `23-Quarterly`, `24-Yearly`,
+`90-System`; transcripts and daily digests under `20-Daily`).
+
 Still open:
-1. The folder map in section 2 (the vault's current numbering stays; the proposal adds quarterly and yearly numbers, a system folder
-   for originals, knowledge, registry and seals, and moves transcripts under `20-Daily`), and doing the move now.
+1. Moving the existing transcripts from `Journal/Transcripts` into the mapped place (and renaming the two files to the writer id)
+   now, before anything cites them; it needs the roles map built first, so it is the first step of the build order.
 2. A safety cap on entities created per night (the decided rule has none), mainly for the first nights over the imported vault.
 
 ## 7. Build order
