@@ -11,6 +11,8 @@ export const cosine = (a, b) => { let d = 0, na = 0, nb = 0; for (let i = 0; i <
 // Fixed strings used to prove the remote and the local model share one vector space.
 export const CANARY = ["The quick brown fox jumps over the lazy dog.", "Follow-up scan booked for 3 December at 09:40.", "Kitchen fitter starts on Monday."];
 
+const TINY_INPUTS = 2, TINY_CHARS = 4000;
+
 export class EmbeddingGateway {
   constructor({ remote = null, local = null, breaker, budgetMs = 25_000, canaryMinCosine = 0.95, fallback = "cpu", now = () => Date.now(), warmCache = null }) {
     Object.assign(this, { remote, local, budgetMs, canaryMinCosine, fallback, now, warmCache });
@@ -66,7 +68,11 @@ export class EmbeddingGateway {
       const have = inputs.map((t) => this.warmCache.get(t));
       const missing = inputs.map((_, i) => i).filter((i) => !have[i]);
       if (missing.length === 0) { this.stats.cacheCalls++; return { vectors: have, backend: "cache" }; }
-      if (missing.length * this.local.msPerInput > remaining) {
+      // Only a TINY request (an interactive query) is computed on the spot. The per-input time estimate comes from small probes and badly
+      // understates a real 3,600-character chunk, so for anything bigger the estimate is not trusted: it is warmed in the background.
+      const chars = missing.reduce((n, i) => n + inputs[i].length, 0);
+      const tiny = missing.length <= TINY_INPUTS && chars <= TINY_CHARS;
+      if (!tiny || missing.length * this.local.msPerInput > remaining) {
         this.warmCache.enqueue(missing.map((i) => inputs[i]));
         this.stats.refused++; this.stats.warming++;
         throw new GatewayError(503, `${missing.length} of ${inputs.length} inputs are not computed yet; they are being warmed in the background, retry shortly`,

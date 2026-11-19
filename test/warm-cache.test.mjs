@@ -38,7 +38,7 @@ test("a failing embedder keeps the inputs queued and retries", async () => {
 function gatewayWith(msPerInput) {
   const calls = [];
   const local = { mode: "test", msPerInput, ctx: true, embed: async (t) => { calls.push(t.length); return t.map(vec); } };
-  const warm = new WarmCache({ groupSize: 2, retryMs: 5, embed: async (t) => (await local.embed(t)) });
+  const warm = new WarmCache({ groupSize: 2, retryMs: 5, embed: async (t) => (await local.embed(t)).map(l2) });   // as in start.mjs: cached vectors are normalised
   return { g: new EmbeddingGateway({ local, warmCache: warm, budgetMs: 25_000 }), local, warm, calls };
 }
 
@@ -49,19 +49,26 @@ test("a batch the CPU cannot finish in the budget is refused with a retry, warme
   await until(() => batch.every((t) => warm.get(t)));
   const r = await g.embed(batch);
   assert.equal(r.backend, "cache");
-  assert.deepEqual(r.vectors, batch.map(vec));
+  assert.deepEqual(r.vectors, batch.map((t) => l2(vec(t))));
   assert.equal(g.health().warm.cached, 8);
   assert.equal(g.stats.cacheCalls, 1);
 });
 
-test("a small batch is computed at once and remembered; only what is missing is computed", async () => {
-  const { g, calls } = gatewayWith(6000);                   // 3 inputs = 18 s fits
-  const r1 = await g.embed(["a", "bb", "ccc"]);
+test("a tiny request (a query) is computed at once and remembered; anything bigger is warmed even if the estimate says it would fit", async () => {
+  const { g, calls, warm } = gatewayWith(700);              // the estimate says 8 inputs = 5.6 s fits the budget, but the estimate is not trusted
+  const r1 = await g.embed(["a", "bb"]);
   assert.equal(r1.backend, "cpu");
-  const r2 = await g.embed(["a", "bb", "ccc", "dd"]);       // one miss: computed, the rest from the cache
-  assert.equal(r2.backend, "cpu");
-  assert.deepEqual(r2.vectors, ["a", "bb", "ccc", "dd"].map((t) => l2(vec(t))));
-  assert.deepEqual(calls, [3, 1]);
+  const trio = ["d", "ee", "fff"];
+  await assert.rejects(g.embed(trio), (e) => e instanceof GatewayError && e.status === 503);       // 3 misses: not tiny, so warmed, not computed here
+  await until(() => trio.every((t) => warm.get(t)));
+  const r2 = await g.embed(["a", ...trio]);                 // everything is cached now
+  assert.equal(r2.backend, "cache");
+  assert.deepEqual(r2.vectors, ["a", ...trio].map((t) => l2(vec(t))));
+  const big = "x".repeat(4001);
+  await assert.rejects(g.embed([big]), (e) => e instanceof GatewayError && e.status === 503);   // one input, but a real-sized chunk
+  await until(() => warm.get(big));
+  assert.equal((await g.embed([big])).backend, "cache");
+  assert.deepEqual(calls.slice(0, 1), [2]);
 });
 
 test("without a warm cache the gateway behaves as before", async () => {
