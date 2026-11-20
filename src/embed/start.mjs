@@ -35,9 +35,12 @@ export function startGateway(env = process.env, { log = defaultLog } = {}) {
 
   // Bulk indexing on CPU: batches that cannot finish in time are warmed in the background and remembered (src/embed/warm-cache.mjs).
   // On by default whenever a CPU backend exists and there is a cache directory; EMBED_WARM=off disables it.
+  // The background path is not on a caller's clock, so a slow group on a busy CPU must be allowed to finish and be kept: with the interactive
+  // budget (25 s) a group that takes 26 s was computed, thrown away and recomputed forever (seen 2026-11-19). Default 3 minutes.
+  const warmTimeoutMs = num("EMBED_WARM_TIMEOUT_MS", 180_000);
   const warmFile = env.EMBED_WARM_FILE ?? (env.XDG_CACHE_HOME ? `${env.XDG_CACHE_HOME}/embed-warm.jsonl` : null);
   const warm = local && env.EMBED_WARM !== "off" && warmFile
-    ? new WarmCache({ file: warmFile, embed: async (texts) => (await local.embed(texts)).map(l2), groupSize: num("EMBED_WARM_GROUP", 2), log })
+    ? new WarmCache({ file: warmFile, embed: async (texts) => (await local.embed(texts, { timeoutMs: warmTimeoutMs })).map(l2), groupSize: num("EMBED_WARM_GROUP", 2), log })
     : null;
   const gateway = new EmbeddingGateway({
     remote, local, fallback, warmCache: warm,

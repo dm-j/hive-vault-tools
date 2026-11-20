@@ -59,3 +59,7 @@ refuses to start with both. Worker environment: `EMBED_LOCAL_MODEL_PATH` (the GG
 per tenant, default 256), `EMBED_BUDGET_MS` (per-request deadline, default 25000), `WORKER_IDLE_UNLOAD_S` (free the
 model's working memory after this idle time, default 600). Sockets come from systemd (`LISTEN_FDS`/`LISTEN_FDNAMES`
 carry the tenant names), or `WORKER_SOCKETS=a=/path/a.sock,b=/path/b.sock` for development.
+
+## Background warming has its own timeout
+
+Bulk indexing on CPU computes chunks in the background in small groups (`EMBED_WARM_GROUP`, default 2) and remembers each vector by content. That path is not on any caller's clock, so its per-group timeout is separate from the interactive budget (`EMBED_BUDGET_MS`, 25 s): `EMBED_WARM_TIMEOUT_MS`, default 180000. With one shared timeout, a group that took 26 s on a busy CPU was computed, thrown away and computed again, and the index never finished (seen 2026-11-19, fixed in v0.6.4).

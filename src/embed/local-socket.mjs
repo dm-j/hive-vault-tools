@@ -10,9 +10,10 @@ export class SocketLocalEmbedder {
     this.msPerInput = initialMsPerInput;  // includes time spent waiting behind other tenants (what the budget needs)
     this.ctx = false;                     // "ready": has answered at least once
   }
-  async embed(inputs) {
+  /** `timeoutMs` per call: the interactive budget by default; the background warm-cache path passes a much longer one (see start.mjs). */
+  async embed(inputs, { timeoutMs = this.timeoutMs } = {}) {
     const t0 = performance.now();
-    const v = await this.client.embed(inputs, { timeoutMs: this.timeoutMs });
+    const v = await this.client.embed(inputs, { timeoutMs });
     // A cold start (model load, or waiting behind another tenant's load) is not the steady speed: one sample can raise
     // the estimate at most threefold, so a single outlier cannot make the budget refuse every batch for minutes.
     const sample = Math.min((performance.now() - t0) / inputs.length, 3 * this.msPerInput);
