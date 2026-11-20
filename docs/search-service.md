@@ -32,6 +32,12 @@ vectors 14/18, 0.84 (`bench/qmd-eval.mjs`). Hits are mapped back to vault notes 
 and raw transcripts dropped, one row per note) and shown with the lines around the hit so `^block` ids can be cited.
 If the service is unreachable, `search_vault` falls back to the built-in scan behind a circuit breaker.
 
+## Inspecting the live index by hand
+
+The service always names its index (`--index vault`) for the HTTP server, `update` and `embed`. A bare `qmd` command in the container
+uses qmd's *default* index (`index.sqlite`, an empty config with no collections and the Hugging Face model path), which shows 0 files and
+proves nothing. Always say which index you mean: `docker exec search qmd --index vault status` (documents, vectors embedded, pending).
+
 ## Ignored by default
 the transcripts, inbox and archive folders from the roles map (defaults `Journal/Transcripts/**`, `00-Inbox/**`, `Knowledge/_Archive/**`), `.obsidian/**`, `**/original.*` (override with
 `QMD_IGNORE`, comma-separated).
