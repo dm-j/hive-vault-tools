@@ -40,7 +40,7 @@ export function startGateway(env = process.env, { log = defaultLog } = {}) {
   const warmTimeoutMs = num("EMBED_WARM_TIMEOUT_MS", 180_000);
   const warmFile = env.EMBED_WARM_FILE ?? (env.XDG_CACHE_HOME ? `${env.XDG_CACHE_HOME}/embed-warm.jsonl` : null);
   const warm = local && env.EMBED_WARM !== "off" && warmFile
-    ? new WarmCache({ file: warmFile, embed: async (texts) => (await local.embed(texts, { timeoutMs: warmTimeoutMs })).map(l2), groupSize: num("EMBED_WARM_GROUP", 2), log })
+    ? new WarmCache({ file: warmFile, embed: async (texts) => (await local.embed(texts, { timeoutMs: warmTimeoutMs, background: true })).map(l2), groupSize: num("EMBED_WARM_GROUP", 2), log })
     : null;
   const gateway = new EmbeddingGateway({
     remote, local, fallback, warmCache: warm,

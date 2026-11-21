@@ -63,3 +63,7 @@ carry the tenant names), or `WORKER_SOCKETS=a=/path/a.sock,b=/path/b.sock` for d
 ## Background warming has its own timeout
 
 Bulk indexing on CPU computes chunks in the background in small groups (`EMBED_WARM_GROUP`, default 2) and remembers each vector by content. That path is not on any caller's clock, so its per-group timeout is separate from the interactive budget (`EMBED_BUDGET_MS`, 25 s): `EMBED_WARM_TIMEOUT_MS`, default 180000. With one shared timeout, a group that took 26 s on a busy CPU was computed, thrown away and computed again, and the index never finished (seen 2026-11-19, fixed in v0.6.4).
+
+## Interactive requests go first
+
+The warm-up path marks its requests `x-embed-priority: background`. The host worker takes a tenant's interactive inputs (briefing and search queries) before any queued background inputs, so a query waits for at most the one input already being computed, not behind a queue of warm-up work (briefings timed out at 25 s during bulk indexing, seen 2026-11-20; fixed in v0.6.5). Background requests have their own server-side deadline (180 s).

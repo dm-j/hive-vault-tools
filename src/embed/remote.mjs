@@ -31,8 +31,9 @@ export class RemoteEmbedder {
     this.#apiKey = apiKey || null;
   }
 
-  #request(bodyStr, timeoutMs) {
+  #request(bodyStr, timeoutMs, background = false) {
     const headers = { "content-type": "application/json", "content-length": Buffer.byteLength(bodyStr), host: this.u.host };
+    if (background) headers["x-embed-priority"] = "background";
     if (this.#apiKey) headers.authorization = `Bearer ${this.#apiKey}`;
     const opts = { method: "POST", path: `${this.basePath}/embeddings`, headers, signal: AbortSignal.timeout(timeoutMs), agent: false };
     let mod = this.tls ? https : http;
@@ -59,12 +60,12 @@ export class RemoteEmbedder {
     });
   }
 
-  async embed(inputs, { timeoutMs = this.timeoutMs } = {}) {
+  async embed(inputs, { timeoutMs = this.timeoutMs, background = false } = {}) {
     const body = { model: this.model, input: inputs, encoding_format: "float" };
     if (this.dimensions) body.dimensions = this.dimensions;
     let res;
     try {
-      res = await this.#request(JSON.stringify(body), timeoutMs);
+      res = await this.#request(JSON.stringify(body), timeoutMs, background);
     } catch (e) {
       const code = e.code ?? e.cause?.code;
       if (e.name === "TimeoutError" || e.name === "AbortError" || e.cause?.name === "TimeoutError") throw new RemoteError(`timeout after ${timeoutMs} ms`);

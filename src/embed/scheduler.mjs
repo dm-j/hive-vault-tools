@@ -19,7 +19,9 @@ export class FairScheduler {
 
   // -> Promise<vectors[]> in input order. Rejects with SchedulerError(429) if the tenant's queue is full, (503) if
   // the deadline passes before the work could be done.
-  submit(tenant, inputs, { deadlineMs } = {}) {
+  // `background: true` marks bulk work (the warm cache): within a tenant, inputs of interactive requests are always taken first, so a
+  // query waits for at most the one input already being computed, never behind a queue of warm-up groups.
+  submit(tenant, inputs, { deadlineMs, background = false } = {}) {
     const s = this.#stat(tenant);
     if (this.queued(tenant) + inputs.length > this.maxQueuedPerTenant) { s.rejected++; return Promise.reject(new SchedulerError(429, "too much queued work for this tenant", 10)); }
     s.requests++; s.inputs += inputs.length;
@@ -27,7 +29,7 @@ export class FairScheduler {
       const job = { remaining: inputs.length, results: new Array(inputs.length), resolve, reject, deadline: deadlineMs ? this.now() + deadlineMs : null, done: false, tenant };
       if (!this.queues.has(tenant)) this.queues.set(tenant, []);
       const q = this.queues.get(tenant);
-      inputs.forEach((text, index) => q.push({ job, index, text }));
+      inputs.forEach((text, index) => q.push({ job, index, text, background }));
       this.#pump();
     });
   }
@@ -46,7 +48,9 @@ export class FairScheduler {
     try {
       for (let t = this.#nextTenant(); t !== null; t = this.#nextTenant()) {
         this.last = t;
-        const item = this.queues.get(t).shift();
+        const q = this.queues.get(t);
+        const at = q.findIndex((x) => !x.background);   // first interactive input, else the oldest background one
+        const item = q.splice(at === -1 ? 0 : at, 1)[0];
         const { job } = item;
         if (job.done) continue;
         if (job.deadline && this.now() > job.deadline) { this.#fail(job, new SchedulerError(503, "deadline passed while queued", 5), "expired"); continue; }

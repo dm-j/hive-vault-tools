@@ -11,7 +11,7 @@ import { parseGpu } from "./gpu.mjs";
 export const LIMITS = { inputs: 64, inputBytes: 64 * 1024, bodyBytes: 2 * 1024 * 1024 };
 const defaultLog = (o) => console.log(JSON.stringify({ t: new Date().toISOString(), svc: "embed-worker", ...o }));
 
-export function createTenantServer({ tenant, scheduler, modelName = "embeddinggemma-300m", budgetMs = 25_000, log = defaultLog, device = () => null }) {
+export function createTenantServer({ tenant, scheduler, modelName = "embeddinggemma-300m", budgetMs = 25_000, bgBudgetMs = 180_000, log = defaultLog, device = () => null }) {
   const send = (res, status, obj, headers = {}) => { res.writeHead(status, { "content-type": "application/json", ...headers }); res.end(JSON.stringify(obj)); };
   return http.createServer(async (req, res) => {
     try {
@@ -24,7 +24,8 @@ export function createTenantServer({ tenant, scheduler, modelName = "embeddingge
       if (!Array.isArray(input) || !input.length || input.length > LIMITS.inputs || !input.every((x) => typeof x === "string" && x.length > 0 && Buffer.byteLength(x) <= LIMITS.inputBytes))
         return send(res, 400, { error: { message: `input must be 1..${LIMITS.inputs} non-empty strings of at most ${LIMITS.inputBytes} bytes` } });
       const t0 = performance.now();
-      const vectors = await scheduler.submit(tenant, input, { deadlineMs: budgetMs });
+      const background = req.headers["x-embed-priority"] === "background";
+      const vectors = await scheduler.submit(tenant, input, { deadlineMs: background ? bgBudgetMs : budgetMs, background });
       log({ tenant, inputs: input.length, ms: Math.round(performance.now() - t0) });   // counts only, never text
       send(res, 200, { object: "list", model: body.model ?? modelName, data: vectors.map((embedding, index) => ({ object: "embedding", index, embedding })), usage: { prompt_tokens: 0, total_tokens: 0 } });
     } catch (e) {
