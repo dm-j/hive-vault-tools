@@ -55,7 +55,7 @@ if (cmd === "read") {
   repairOrphans(root);
   for (const f of files) {
     const r = await ingestFile(root, f, {
-      gitDir, capturedWriters: captured, factsMode,
+      gitDir, capturedWriters: captured, factsMode, agentWriters: process.env.AGENT_WRITERS === undefined ? undefined : process.env.AGENT_WRITERS.split(",").filter(Boolean),
       compile: (ctx) => (factsMode ? compileFacts({ ...ctx, model, routerUrl }) : compileOriginal({ ...ctx, model, routerUrl })),
     }).catch((e) => ({ status: "error", error: e.message }));
     // metadata only: never log content
