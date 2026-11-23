@@ -185,9 +185,33 @@ export function lintFacts(root, { map = currentMap(), only, facts = readFacts(ro
   return { checked: only ? [...only].filter((r) => byRel.has(r)).length : facts.length, total: facts.length, findings: out, counts, ok: !(counts.error > 0) };
 }
 
+const STOP = new Set("the and for with that this from were was are has have had not but its into out all any can will would their they them his her she him who whom what when where which while about after before over under than then also been being more most some such only very just".split(" "));
+const tokens = (s) => new Set((String(s).toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []).filter((w) => !STOP.has(w)));
+
 // ---- contradiction candidates -----------------------------------------------------------------------------------------------
 
 const overlaps = (a, b) => (!a.valid_to || !b.valid_from || a.valid_to >= b.valid_from) && (!b.valid_to || !a.valid_from || b.valid_to >= a.valid_from);
+
+/** How close two facts are, 0..1-ish, and why: same subject, shared keywords, shared vocabulary. */
+export function closeness(a, b) {
+  // the subject's own name says nothing about whether two statements about it clash
+  const own = new Set([...a.about, ...b.about].flatMap((x) => [...tokens(x)]));
+  const A = new Set([...tokens(a.statement)].filter((t) => !own.has(t))), B = new Set([...tokens(b.statement)].filter((t) => !own.has(t)));
+  let inter = 0; for (const t of A) if (B.has(t)) inter++;
+  const jac = A.size + B.size - inter ? inter / (A.size + B.size - inter) : 0;
+  const ownLow = new Set([...a.about, ...b.about].map((x) => x.toLowerCase()));
+  const kw = a.keywords.filter((k) => !ownLow.has(k.toLowerCase()) && b.keywords.some((x) => x.toLowerCase() === k.toLowerCase())).length;
+  const subj = a.about.some((s) => b.about.some((t) => t.toLowerCase() === s.toLowerCase()));
+  return { jac, kw, subj, close: subj ? kw >= 1 || jac >= 0.2 : kw >= 2 || jac >= 0.5, score: kw * 2 + jac + (subj ? 0.5 : 0) };
+}
+
+/** Active facts a new fact may contradict: overlapping validity, close in subject and vocabulary. Top few only. */
+export function conflictCandidates(P, facts, { limit = 3 } = {}) {
+  return facts.filter((x) => x.rel !== P.rel && x.status === "active" && overlaps(P, x))
+    .map((x) => ({ x, c: closeness(P, x) })).filter((r) => r.c.close).sort((a, b) => b.c.score - a.c.score).slice(0, limit).map((r) => r.x);
+}
+
+
 
 /**
  * Pairs of ACTIVE facts a model should compare. Superseded, invalidated and archived facts are never candidates, nor are pairs already
@@ -206,7 +230,7 @@ export function contradictionCandidates(facts, { minKeywords = 2, maxPerFact = 8
   };
   const bySubject = new Map();
   for (const f of act) for (const s of f.about) (bySubject.get(s.toLowerCase()) ?? bySubject.set(s.toLowerCase(), []).get(s.toLowerCase())).push(f);
-  for (const [s, g] of bySubject) for (let i = 0; i < g.length; i++) for (let j = i + 1; j < g.length; j++) add(g[i], g[j], `about ${s}`);
+  for (const [s, g] of bySubject) for (let i = 0; i < g.length; i++) for (let j = i + 1; j < g.length; j++) if (closeness(g[i], g[j]).close) add(g[i], g[j], `about ${s}`);
   for (let i = 0; i < act.length; i++) for (let j = i + 1; j < act.length; j++) {
     const a = act[i], b = act[j];
     if (a.about.length && b.about.length) continue;

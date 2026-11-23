@@ -7,35 +7,14 @@
 // move are held with it. Staging lives in memory (outside the synced vault); leftovers become questions at the end.
 import fs from "node:fs";
 import path from "node:path";
-import { readFacts, lintFacts, renderFact, newFactId, factFileName, factsDir, CERTAINTY } from "../facts.mjs";
+import { readFacts, lintFacts, renderFact, newFactId, factFileName, factsDir, CERTAINTY, closeness, conflictCandidates } from "../facts.mjs";
+export { closeness, conflictCandidates };
 import { writeAtomic } from "./fm.mjs";
 import { currentMap } from "../vault-map.mjs";
 
-const STOP = new Set("the and for with that this from were was are has have had not but its into out all any can will would their they them his her she him who whom what when where which while about after before over under than then also been being more most some such only very just".split(" "));
-const tokens = (s) => new Set((String(s).toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []).filter((w) => !STOP.has(w)));
 const noExt = (rel) => rel.replace(/\.md$/i, "");
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
-const overlaps = (a, b) => (!a.valid_to || !b.valid_from || a.valid_to >= b.valid_from) && (!b.valid_to || !a.valid_from || b.valid_to >= a.valid_from);
 const dayBefore = (d) => { const t = new Date(d + "T00:00:00Z"); t.setUTCDate(t.getUTCDate() - 1); return t.toISOString().slice(0, 10); };
-
-/** How close two facts are, 0..1-ish, and why: same subject, shared keywords, shared vocabulary. */
-export function closeness(a, b) {
-  // the subject's own name says nothing about whether two statements about it clash
-  const own = new Set([...a.about, ...b.about].flatMap((x) => [...tokens(x)]));
-  const A = new Set([...tokens(a.statement)].filter((t) => !own.has(t))), B = new Set([...tokens(b.statement)].filter((t) => !own.has(t)));
-  let inter = 0; for (const t of A) if (B.has(t)) inter++;
-  const jac = A.size + B.size - inter ? inter / (A.size + B.size - inter) : 0;
-  const ownLow = new Set([...a.about, ...b.about].map((x) => x.toLowerCase()));
-  const kw = a.keywords.filter((k) => !ownLow.has(k.toLowerCase()) && b.keywords.some((x) => x.toLowerCase() === k.toLowerCase())).length;
-  const subj = a.about.some((s) => b.about.some((t) => t.toLowerCase() === s.toLowerCase()));
-  return { jac, kw, subj, close: subj ? kw >= 1 || jac >= 0.2 : kw >= 2 || jac >= 0.5, score: kw * 2 + jac + (subj ? 0.5 : 0) };
-}
-
-/** Active facts a new fact may contradict: overlapping validity, close in subject and vocabulary. Top few only. */
-export function conflictCandidates(P, facts, { limit = 3 } = {}) {
-  return facts.filter((x) => x.rel !== P.rel && x.status === "active" && overlaps(P, x))
-    .map((x) => ({ x, c: closeness(P, x) })).filter((r) => r.c.close).sort((a, b) => b.c.score - a.c.score).slice(0, limit).map((r) => r.x);
-}
 
 // Surgical edits of an existing fact's frontmatter, so fields we do not know about survive.
 function patchFact(text, { status, successor, validTo, reason }) {
