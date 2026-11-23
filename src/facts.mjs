@@ -31,7 +31,7 @@ export function parseFact(rel, text) {
   const f = {
     rel, hash: sha(text), kind: data.kind, id: data.id, status: data.status, certainty: data.certainty,
     valid_from: data.valid_from ? String(data.valid_from) : undefined, valid_to: data.valid_to ? String(data.valid_to) : undefined,
-    last_verified: data.last_verified ? String(data.last_verified) : undefined,
+    last_verified: data.last_verified ? String(data.last_verified) : undefined, recorded: data.recorded ? String(data.recorded) : undefined,
     keywords: list(data.keywords), tags: list(data.tags), statement: body.trim(),
     reviewed: list(data.reviewed), invalidated_reason: data.invalidated_reason ? String(data.invalidated_reason) : undefined,
   };
@@ -50,6 +50,7 @@ export function renderFact(f) {
   if (f.certainty) lines.push(`certainty: ${f.certainty}`);
   if (f.valid_from) lines.push(`valid_from: ${f.valid_from}`);
   if (f.valid_to) lines.push(`valid_to: ${f.valid_to}`);
+  if (f.recorded) lines.push(`recorded: ${f.recorded}`);
   arr("supersedes", f.supersedes, true);
   arr("superseded_by", f.superseded_by, true);
   arr("sources", f.sources, true);
@@ -254,7 +255,7 @@ export function searchFacts(root, query, { map = currentMap(), limit = 10, about
     let score = 0;
     for (const t of ts) { if (text.includes(t)) score += 1; if (meta.includes(t)) score += 3; }
     if (ts.length && !score) continue;
-    items.push({ path: f.rel, id: f.id, status: f.status, score, date: f.valid_from ?? f.last_verified ?? "", statement: f.statement.slice(0, 400), about: f.about, certainty: f.certainty, valid_from: f.valid_from, valid_to: f.valid_to, ...(f.superseded_by.length ? { superseded_by: f.superseded_by } : {}), sources: f.sources });
+    items.push({ path: f.rel, id: f.id, status: f.status, score, date: f.valid_from ?? f.recorded ?? f.last_verified ?? "", statement: f.statement.slice(0, 400), about: f.about, certainty: f.certainty, valid_from: f.valid_from, valid_to: f.valid_to, ...(f.superseded_by.length ? { superseded_by: f.superseded_by } : {}), sources: f.sources });
   }
   return rankFacts(items, { history, include }).slice(0, limit);
 }

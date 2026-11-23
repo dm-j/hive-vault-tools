@@ -144,3 +144,23 @@ test("tools: the ten fact tools register; create/commit/finish work through them
   assert.match(await call("finish_compile", { summary: "x" }), /Accepted/);
   await assert.rejects(() => call("create_fact", { ...sarah(), sources: [] }), /at least one source/);
 });
+
+test("real-run fixes: unknown dates stay unknown (with `recorded`), dated events end the same day, subject-name keywords do not hold facts", () => {
+  const root = mk(), s = stage(root);
+  s.create({ title: "Undated feature", statement: "The ship has a lemon bar.", about: ["Ship"], sources: ["p1"], keywords: ["Ship", "bar"] });
+  const ev1 = s.create({ title: "Failure one", statement: "On 2026-07-29 the briefer failed with a billing error.", about: ["Briefer"], sources: ["p1"], valid_from: "2026-07-29", keywords: ["Briefer", "billing"] }).ref;
+  s.create({ title: "Failure two", statement: "On 2026-08-07 the briefer failed with a SIGTERM.", about: ["Briefer"], sources: ["p2"], valid_from: "2026-08-07", keywords: ["Briefer", "SIGTERM"] });
+  assert.equal(s.items.get(ev1).data.valid_to, "2026-07-29");
+  const r = s.commit();
+  assert.equal(r.moved.length, 3, s.render(r));                         // two events on different days, one shared subject-name keyword: no hold
+  const facts = readFacts(root);
+  const undated = facts.find((f) => f.statement.includes("lemon"));
+  assert.equal(undated.valid_from, undefined); assert.equal(undated.recorded, "2026-11-23");
+  assert.match(undated.rel, /^Knowledge\/Facts\/2026\/2026-11-23 - Fact - /);
+  assert.deepEqual(lintFacts(root).findings.filter((f) => f.severity === "error"), []);
+  // a STATE (no valid_to) still meets another state about the same subject
+  s.create({ title: "Role A", statement: "The briefer runs on the cheap model.", about: ["Briefer"], sources: ["p1"], valid_from: "2026-05-01", keywords: ["model"] });
+  s.commit();
+  s.create({ title: "Role B", statement: "The briefer runs on the large model.", about: ["Briefer"], sources: ["p2"], valid_from: "2026-06-01", keywords: ["model"] });
+  assert.equal(s.commit().held.length, 1);
+});

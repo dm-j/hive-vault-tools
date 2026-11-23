@@ -50,7 +50,7 @@ export function factTools({ vault, fstage, sourceDir, state, maxToolCalls }) {
     });
     pi.registerTool({
       name: "create_fact", label: "Stage fact",
-      description: "Stage ONE fact (nothing is checked or written until commit_facts). One claim in a sentence or two. `about`: the entity/topic page names it concerns. `sources`: the source paragraphs that say it, as \"p3\". `valid_from`: when it became true (YYYY-MM-DD), not when written. `supersedes`: ids of existing active facts this replaces, or refs (s1) of facts you staged. Returns its ref.",
+      description: "Stage ONE fact (nothing is checked or written until commit_facts). One claim in a sentence or two. `about`: the entity/topic page names it concerns. `sources`: the source paragraphs that say it, as \"p3\". `valid_from`: when it became true (YYYY-MM-DD), not when written; leave it out if the source does not say. An EVENT (something that happened on one day) also needs `valid_to` = that same day; a STATE (still true until it changes) has only valid_from. `supersedes`: ids of existing active facts this replaces, or refs (s1) of facts you staged. Returns its ref.",
       parameters: Type.Object({
         title: Type.String({ description: "short; becomes the file name" }), statement: Type.String(),
         about: Type.Optional(Type.Array(Type.String())), sources: Type.Array(Type.String()),

@@ -25,7 +25,8 @@ export function closeness(a, b) {
   const A = new Set([...tokens(a.statement)].filter((t) => !own.has(t))), B = new Set([...tokens(b.statement)].filter((t) => !own.has(t)));
   let inter = 0; for (const t of A) if (B.has(t)) inter++;
   const jac = A.size + B.size - inter ? inter / (A.size + B.size - inter) : 0;
-  const kw = a.keywords.filter((k) => b.keywords.some((x) => x.toLowerCase() === k.toLowerCase())).length;
+  const ownLow = new Set([...a.about, ...b.about].map((x) => x.toLowerCase()));
+  const kw = a.keywords.filter((k) => !ownLow.has(k.toLowerCase()) && b.keywords.some((x) => x.toLowerCase() === k.toLowerCase())).length;
   const subj = a.about.some((s) => b.about.some((t) => t.toLowerCase() === s.toLowerCase()));
   return { jac, kw, subj, close: subj ? kw >= 1 || jac >= 0.2 : kw >= 2 || jac >= 0.5, score: kw * 2 + jac + (subj ? 0.5 : 0) };
 }
@@ -91,8 +92,11 @@ export class FactStage {
     d.about = [].concat(d.about ?? []).map((x) => String(x).replace(/^\[\[|\]\]$/g, "").trim()).filter(Boolean);
     d.sources = [].concat(d.sources ?? []).map((x) => this.expandSource(x)).filter(Boolean);
     if (!d.sources.length) throw new Error(`a fact needs at least one source: cite the paragraph(s), for example "p3" for [[${this.sourceDir}/meta#^p3]]`);
-    d.valid_from = d.valid_from ? String(d.valid_from) : this.today;
+    d.valid_from = d.valid_from ? String(d.valid_from) : undefined;       // unknown stays unknown; `recorded` says when we learned it
     if (d.valid_to) d.valid_to = String(d.valid_to);
+    // 2: "On <date> ..." with that date as valid_from is an EVENT: it was true on that day, not from then on
+    const ev = /^On (\d{4}-\d{2}-\d{2})\b/.exec(d.statement);
+    if (ev && !d.valid_to && d.valid_from === ev[1]) d.valid_to = d.valid_from;
     for (const k of ["valid_from", "valid_to"]) if (d[k] && !DATE.test(d[k])) throw new Error(`${k} must be YYYY-MM-DD`);
     if (d.certainty && !CERTAINTY.includes(d.certainty)) throw new Error(`certainty must be one of ${CERTAINTY.join(", ")}`);
     d.certainty = d.certainty ?? "CERTAIN";
@@ -160,13 +164,14 @@ export class FactStage {
       const waiting = deps.find((r) => this.items.get(r)?.state !== "moved");
       if (waiting) { it.state = "held"; it.notes = [`waits for ${waiting}, which is ${this.items.get(waiting)?.state ?? "missing"}: it supersedes that fact`]; out.held.push({ ...it, conflicts: [] }); return; }
 
-      const relPath = `${factsDir(this.map)}/${d.valid_from.slice(0, 4)}/${factFileName(d.valid_from, d.title)}`;
+      const fileDate = d.valid_from ?? this.today;
+      const relPath = `${factsDir(this.map)}/${fileDate.slice(0, 4)}/${factFileName(fileDate, d.title)}`;
       let rel = relPath, k = 2;
       while (facts.some((f) => f.rel === rel) || fs.existsSync(path.join(this.root, rel))) rel = relPath.replace(/\.md$/, ` (${k++}).md`);
       const olds = [];
       for (const r of d.supersedes) { const x = this.isStagedRef(r) ? facts.find((f) => f.rel === this.items.get(r).path) : this.findExisting(r, facts); if (x) olds.push(x); }
       const P = { rel, kind: "fact", id: newFactId(d.statement, `${it.ref}:${this.sourceDir}`), status: "active", certainty: d.certainty, valid_from: d.valid_from, valid_to: d.valid_to,
-        about: d.about, supersedes: olds.map((x) => noExt(x.rel)), superseded_by: [], sources: d.sources, keywords: d.keywords, tags: d.tags, last_verified: this.today, statement: d.statement, reviewed: [] };
+        about: d.about, supersedes: olds.map((x) => noExt(x.rel)), superseded_by: [], sources: d.sources, keywords: d.keywords, tags: d.tags, recorded: this.today, last_verified: this.today, statement: d.statement, reviewed: [] };
       const errs = [];
       for (const x of olds) if (x.status !== "active") errs.push(`${noExt(x.rel)} is already ${x.status}: only an active fact can be superseded`);
       const newOlds = olds.map((x) => ({ ...x, status: "superseded", superseded_by: [...x.superseded_by, noExt(rel)] }));
@@ -184,7 +189,7 @@ export class FactStage {
       writeAtomic(path.join(this.root, rel), renderFact(P));
       for (const x of olds) {
         const abs = path.join(this.root, x.rel);
-        writeAtomic(abs, patchFact(fs.readFileSync(abs, "utf8"), { status: "superseded", successor: noExt(rel), validTo: P.valid_from > (x.valid_from ?? "") ? dayBefore(P.valid_from) : undefined }));
+        writeAtomic(abs, patchFact(fs.readFileSync(abs, "utf8"), { status: "superseded", successor: noExt(rel), validTo: P.valid_from && P.valid_from > (x.valid_from ?? "") ? dayBefore(P.valid_from) : undefined }));
       }
       facts = readFacts(this.root, { map: this.map });
       it.state = "moved"; it.path = rel; it.id = P.id; out.moved.push(it);
