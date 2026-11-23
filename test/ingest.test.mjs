@@ -40,7 +40,7 @@ test("ingest: moves to Originals, byte-identical, sidecar with block ids and pro
   assert.equal(data.id, `sha256:${hex}`);
   assert.equal(data.source_kind, "agent-report");
   assert.equal(data.compile_status, "pending");
-  assert.match(data.provenance[0], /^writer=eager-deer-12 submission=Meeting received=2026-11-17T18:02:11Z$/);
+  assert.match(data.provenance[0], /^writer=eager-deer-12 submission=Meeting received=2026-11-17T18:02:11Z name=Meeting\.md$/);
   assert.deepEqual(JSON.parse(data.agent_meta), { title: "Hello", derived_from: ["x"] });
   assert.match(body, /First para\. \^p1/);
   assert.match(body, /Second para\. \^p2/);
@@ -95,4 +95,47 @@ test("the stored extension is sanitized so it is safe on every replica", () => {
   const r = registerOriginal(root, inbox(root, "w", "weird.PDF:x", "data\n"));
   assert.match(r.dir, /-weird$/);
   assert.ok(fs.readdirSync(path.join(root, r.dir)).some((f) => /^original\.[a-z0-9.]*$/.test(f)));
+});
+
+test("owner drops: a file at the Inbox root and one in an owner folder are human, with the folder kept in provenance", async () => {
+  const { sweepInbox } = await import("../src/manager/manager.mjs");
+  const root = tmp();
+  const a = inbox(root, "", "Tax Return.md", "Return one.\n");
+  const b = inbox(root, "Taxes/2026", "Receipt.md", "Receipt text.\n");
+  const c = inbox(root, "eager-deer-12", "Report.md", "Agent text.\n");
+  for (const f of [a, b, c]) fs.utimesSync(f, new Date(0), new Date(0));
+  assert.deepEqual(sweepInbox(root).map((p) => path.relative(root, p)).sort(), ["00-Inbox/Tax Return.md", "00-Inbox/Taxes/2026/Receipt.md", "00-Inbox/eager-deer-12/Report.md"]);
+  const opts = { now: new Date("2026-11-23T10:00:00Z"), agentWriters: ["eager-deer-12"] };
+  const ra = registerOriginal(root, a, opts), rb = registerOriginal(root, b, opts), rc = registerOriginal(root, c, opts);
+  const meta = (r) => splitDoc(fs.readFileSync(path.join(root, r.dir, "meta.md"), "utf8")).data;
+  assert.equal(meta(ra).source_kind, "human");
+  assert.match(meta(ra).provenance[0], /^writer=human /);
+  assert.equal(meta(rb).source_kind, "human");
+  assert.match(meta(rb).provenance[0], /inbox_path=Taxes%2F2026 name=Receipt\.md/);
+  assert.equal(meta(rc).source_kind, "agent-report");
+  assert.match(meta(rc).provenance[0], /^writer=eager-deer-12 /);
+  assert.equal(fs.existsSync(a) || fs.existsSync(b) || fs.existsSync(c), false);
+});
+
+test("name collisions: same name with different bytes are two originals (a revision hint, no supersession); same bytes under two names are one", () => {
+  const root = tmp();
+  const now = new Date("2026-11-23T10:00:00Z");
+  const r1 = registerOriginal(root, inbox(root, "Taxes", "Budget.md", "Version one.\n"), { now, agentWriters: [] });
+  const r2 = registerOriginal(root, inbox(root, "Taxes", "budget.MD", "Version two, edited.\n"), { now, agentWriters: [] });
+  assert.notEqual(r1.dir, r2.dir);
+  const m2 = splitDoc(fs.readFileSync(path.join(root, r2.dir, "meta.md"), "utf8")).data;
+  assert.deepEqual(m2.possible_revision_of, [r1.id]);
+  assert.equal(m2.status, "active");
+  const m1 = splitDoc(fs.readFileSync(path.join(root, r1.dir, "meta.md"), "utf8")).data;
+  assert.equal(m1.status, "active");
+  // same name in ANOTHER folder: not a revision hint
+  const r3 = registerOriginal(root, inbox(root, "Home", "Budget.md", "Home budget.\n"), { now, agentWriters: [] });
+  assert.equal(splitDoc(fs.readFileSync(path.join(root, r3.dir, "meta.md"), "utf8")).data.possible_revision_of, undefined);
+  // same bytes, different name and folder: one original, second provenance line keeps the new name and folder
+  const r4 = registerOriginal(root, inbox(root, "Archive", "Copy of budget.md", "Version one.\n"), { now, agentWriters: [] });
+  assert.equal(r4.status, "duplicate");
+  assert.equal(r4.dir, r1.dir);
+  const prov = splitDoc(fs.readFileSync(path.join(root, r1.dir, "meta.md"), "utf8")).data.provenance;
+  assert.equal(prov.length, 2);
+  assert.match(prov[1], /inbox_path=Archive name=Copy%20of%20budget\.md/);
 });

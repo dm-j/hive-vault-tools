@@ -66,11 +66,13 @@ export async function main(env = process.env) {
   const intervalMs = Number(env.MANAGER_POLL_S ?? 10) * 1000;
   const heartbeat = env.MANAGER_HEARTBEAT ?? "/tmp/manager.heartbeat";
   const captured = (env.CAPTURED_WRITERS ?? "").split(",").filter(Boolean);
+  // Declared agent writer folders under 00-Inbox; anything else there is the owner's. Unset = every top-level folder is an agent's (legacy).
+  const agentWriters = env.AGENT_WRITERS === undefined ? undefined : env.AGENT_WRITERS.split(",").filter(Boolean);
   const log = defaultLog;
 
   if (!fs.existsSync(vaultRoot)) { console.error(`vault not mounted at ${vaultRoot}`); process.exit(78); }
   const { compileOriginal } = await import("./compile.mjs");
-  const ingest = (root, file, opts) => ingestFile(root, file, { ...opts, compile: (ctx) => compileOriginal({ ...ctx, model, routerUrl }) });
+  const ingest = (root, file, opts) => ingestFile(root, file, { ...opts, agentWriters, compile: (ctx) => compileOriginal({ ...ctx, model, routerUrl }) });
   const status = { conflicts: 0 };
   const maintEveryMs = Number(env.MANAGER_MAINT_S ?? 300) * 1000;
   let lastMaint = 0;

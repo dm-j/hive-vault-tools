@@ -104,6 +104,13 @@ exactly as received: Inbox drops (whoever wrote them, including agents),
 captured documents, and sealed transcripts and digests by reference. Agent-written
 drops are originals too; what differs is provenance (`source_kind`).
 
+**Who drops, and name collisions (2026-11-23).** The manager takes any stable file under `00-Inbox/` at any depth. A file at the root or in a
+folder that is not a declared agent writer (`AGENT_WRITERS`) is the owner's: `source_kind: human`, and its folder is kept in provenance
+(`inbox_path=`, with the dropped `name=`). Names never identify a source, the content hash does: same bytes under any names or folders are
+one original with one provenance line per drop; different bytes under one name are separate originals, and when the name (case-insensitive)
+and folder match an earlier one the new `meta.md` carries `possible_revision_of: [<id>]`, a hint for the compiler, never an automatic
+supersession. Dropping the file removes it from the Inbox on every replica (Syncthing syncs the move).
+
 **Ingest.** The manager takes a complete file from `00-Inbox/<writer-id>/`
 (ignoring `.syncthing.*.tmp`), hashes it, and moves it to
 `Originals/YYYY/MM/<hash8>-<slug>/original.<ext>`. Identical hashes are

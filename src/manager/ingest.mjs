@@ -47,7 +47,46 @@ function moveFile(src, dst) {
   catch (e) { if (e.code !== "EXDEV") throw e; fs.copyFileSync(src, dst); fs.unlinkSync(src); }
 }
 
-const provLine = (writer, submission, received) => `writer=${writer} submission=${submission} received=${received}`;
+// `sub` is the folder path under 00-Inbox (empty at the root); `name` the file name as dropped. Both are encoded so the line stays one token per key.
+const provLine = (writer, submission, received, sub = "", name = "") =>
+  `writer=${writer} submission=${submission} received=${received}` + (sub ? ` inbox_path=${encodeURIComponent(sub)}` : "") + (name ? ` name=${encodeURIComponent(name)}` : "");
+
+// Who dropped this file? 00-Inbox/<file> and 00-Inbox/<folder>/... are the owner's (human) unless <folder> is a declared agent
+// writer. agentWriters undefined = legacy rule: every top-level folder is an agent writer's.
+export function inboxIdentity(rel, { agentWriters } = {}) {
+  const segs = rel.split("/").slice(1);                       // below 00-Inbox
+  const name = segs.pop();
+  const first = segs[0];
+  if (first !== undefined && (agentWriters === undefined || agentWriters.includes(first))) {
+    return { writer: first, sub: segs.slice(1).join("/"), name, agent: true };
+  }
+  return { writer: "human", sub: segs.join("/"), name, agent: false };
+}
+
+// Earlier originals dropped under the same name (case-insensitive) in the same folder but with different bytes: a likely new version.
+// A HINT for the compiler (never an automatic supersession): the owner may equally have two different documents with one name.
+function sameNameOriginals(vaultRoot, name, sub, id) {
+  const base = path.join(vaultRoot, "Originals"), slug = slugify(name), out = [];
+  if (!fs.existsSync(base)) return out;
+  for (const y of fs.readdirSync(base)) {
+    const yd = path.join(base, y);
+    if (y.startsWith(".") || !fs.statSync(yd).isDirectory()) continue;
+    for (const m of fs.readdirSync(yd)) {
+      const md = path.join(yd, m);
+      if (!fs.statSync(md).isDirectory()) continue;
+      for (const d of fs.readdirSync(md)) {
+        if (!d.endsWith("-" + slug)) continue;
+        const meta = path.join(md, d, "meta.md");
+        if (!fs.existsSync(meta)) continue;
+        const cur = splitDoc(fs.readFileSync(meta, "utf8")).data;
+        if (!cur || cur.id === id || String(cur.original_name ?? "").toLowerCase() !== name.toLowerCase()) continue;
+        const subs = [].concat(cur.provenance ?? []).map((l) => { const x = /inbox_path=(\S+)/.exec(String(l)); return x ? decodeURIComponent(x[1]) : ""; });
+        if (subs.includes(sub)) out.push(cur.id);
+      }
+    }
+  }
+  return out;
+}
 
 // Build (or rebuild) the sidecar for an original already sitting in dirAbs.
 export function writeSidecar(dirAbs, info) {
@@ -76,7 +115,8 @@ export function writeSidecar(dirAbs, info) {
     source_kind: info.sourceKind,
     status: "active",
     last_verified: info.ingestedAt.slice(0, 10),
-    provenance: [provLine(info.writer, info.submission, info.ingestedAt)],
+    provenance: [provLine(info.writer, info.submission, info.ingestedAt, info.sub, info.originalName)],
+    possible_revision_of: info.possibleRevisionOf?.length ? info.possibleRevisionOf : undefined,
     agent_meta: agentMeta,
     derived_from: derived,
     extractor: isText ? "none (text original)" : undefined,
@@ -87,12 +127,11 @@ export function writeSidecar(dirAbs, info) {
   return { isText, mime };
 }
 
-export function registerOriginal(vaultRoot, inboxAbs, { now = new Date(), capturedWriters = [] } = {}) {
+export function registerOriginal(vaultRoot, inboxAbs, { now = new Date(), capturedWriters = [], agentWriters } = {}) {
   const root = fs.realpathSync(vaultRoot);
   const rel = path.relative(root, inboxAbs).split(path.sep).join("/");
-  const m = /^00-Inbox\/([^/]+)\/([^/]+)$/.exec(rel);
-  if (!m) throw new Error(`not an inbox drop: ${rel}`);
-  const [, writer, name] = m;
+  if (!/^00-Inbox\/([^/]+\/)*[^/]+$/.test(rel) || rel.split("/").some((x) => x === ".." || x === "")) throw new Error(`not an inbox drop: ${rel}`);
+  const { writer, sub, name, agent } = inboxIdentity(rel, { agentWriters });
   if (name.startsWith(".") || /\.(tmp|part)$/i.test(name) || name.includes("~syncthing~")) throw new Error(`incomplete or hidden file: ${name}`);
   const st = fs.lstatSync(inboxAbs);
   if (!st.isFile()) throw new Error("not a regular file");
@@ -110,7 +149,7 @@ export function registerOriginal(vaultRoot, inboxAbs, { now = new Date(), captur
     const metaAbs = path.join(existing, "meta.md");
     const cur = fs.existsSync(metaAbs) ? splitDoc(fs.readFileSync(metaAbs, "utf8")).data : null;
     if (cur && cur.id === id) {
-      patchMeta(metaAbs, { provenance: (p) => [...(p ?? []), provLine(writer, submission, iso)] });
+      patchMeta(metaAbs, { provenance: (p) => [...(p ?? []), provLine(writer, submission, iso, sub, name)] });
       fs.unlinkSync(inboxAbs);
       return { status: "duplicate", dir: path.relative(root, existing).split(path.sep).join("/"), id, h8 };
     }
@@ -131,8 +170,9 @@ export function registerOriginal(vaultRoot, inboxAbs, { now = new Date(), captur
     fs.renameSync(tmp, dirAbs);
   } else if (fs.existsSync(inboxAbs)) fs.unlinkSync(inboxAbs); // original already placed by an interrupted run
   const sidecar = writeSidecar(dirAbs, {
-    id, originalFile, originalName: name, ingestedAt: iso, writer, submission,
-    sourceKind: capturedWriters.includes(writer) ? "captured" : "agent-report",
+    id, originalFile, originalName: name, ingestedAt: iso, writer, submission, sub,
+    possibleRevisionOf: sameNameOriginals(root, name, sub, id),
+    sourceKind: !agent ? "human" : capturedWriters.includes(writer) ? "captured" : "agent-report",
   });
   return { status: "ingested", dir: path.relative(root, dirAbs).split(path.sep).join("/"), id, h8, isText: sidecar.isText, mime: sidecar.mime };
 }

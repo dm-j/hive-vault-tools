@@ -36,10 +36,10 @@ function writeQuestion(vaultRoot, h8, dir, now, reason, questions = []) {
   return rel;
 }
 
-export async function ingestFile(vaultRoot, inboxAbs, { gitDir, compile, now = new Date(), capturedWriters = [] }) {
+export async function ingestFile(vaultRoot, inboxAbs, { gitDir, compile, now = new Date(), capturedWriters = [], agentWriters }) {
   const root = fs.realpathSync(vaultRoot);
   const started = Date.now();
-  const reg = registerOriginal(root, inboxAbs, { now, capturedWriters });
+  const reg = registerOriginal(root, inboxAbs, { now, capturedWriters, agentWriters });
   if (reg.status === "duplicate") {
     const c = commitAll(root, gitDir, `duplicate ${reg.h8}: provenance added`);
     return { status: "duplicate", dir: reg.dir, commit: c, ms: Date.now() - started };
@@ -81,19 +81,22 @@ export async function ingestFile(vaultRoot, inboxAbs, { gitDir, compile, now = n
   return { status: written.length ? "compiled" : "skipped", dir: reg.dir, pages: written, question: q, commit: c, toolCalls: res.toolCalls, submits: res.submits, ms: Date.now() - started };
 }
 
+// Every stable regular file under 00-Inbox at any depth (the owner's files at the root or in folders, agents' in their writer folders).
+// Hidden names, temp and Syncthing files, conflict copies and symlinks are skipped; conflict copies are flagged, never ingested.
 export function sweepInbox(vaultRoot) {
   const out = [];
   const inbox = path.join(vaultRoot, "00-Inbox");
   if (!fs.existsSync(inbox)) return out;
-  for (const w of fs.readdirSync(inbox)) {
-    const d = path.join(inbox, w);
-    if (!fs.statSync(d).isDirectory()) continue;
-    for (const f of fs.readdirSync(d).sort()) {
-      const p = path.join(d, f);
-      if (f.startsWith(".") || /\.(tmp|part)$/i.test(f) || f.includes("~syncthing~") || isConflictName(f)) continue;   // conflict copies are flagged, never ingested
-      if (fs.statSync(p).isFile() && isStable(p)) out.push(p);
+  const walk = (dir, depth) => {
+    for (const f of fs.readdirSync(dir).sort()) {
+      const p = path.join(dir, f);
+      if (f.startsWith(".") || /\.(tmp|part)$/i.test(f) || f.includes("~syncthing~") || isConflictName(f)) continue;
+      const st = fs.lstatSync(p);
+      if (st.isDirectory()) { if (depth < 8) walk(p, depth + 1); }
+      else if (st.isFile() && isStable(p)) out.push(p);
     }
-  }
+  };
+  walk(inbox, 0);
   return out;
 }
 export { repairOrphans };
