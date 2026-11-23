@@ -12,6 +12,7 @@
 //   VAULT_ROOT=/vault [FACT_STATE=/state/fact-lint.json] node src/cli.mjs facts lint [--all]   deterministic fact lint; only changed facts and neighbours unless --all
 //   VAULT_ROOT=/vault node src/cli.mjs facts search "words" [--about X] [--tag T] [--as-of YYYY-MM-DD] [--history oldest] [--all-status]
 //   VAULT_ROOT=/vault node src/cli.mjs facts candidates   pairs of ACTIVE facts a model should compare for conflicts
+//   VAULT_ROOT=/vault node src/cli.mjs backlinks <note> [--limit N]   who links to a note (bare, suffix, relative, alias, frontmatter), with line and context
 //   VAULT_ROOT=/vault node src/cli.mjs blind [--limit N]   wikilinks whose target does not exist, grouped and classified
 import fs from "node:fs";
 import { Vault } from "./vault.mjs";
@@ -93,6 +94,10 @@ if (cmd === "read") {
     out(F.searchFacts(rr, rest.filter((a, i) => !a.startsWith("--") && !rest[i - 1]?.startsWith("--")).join(" "), { facts, about: opt("--about"), tag: opt("--tag"), keyword: opt("--keyword"), asOf: opt("--as-of"), history: opt("--history") ?? "newest", include: rest.includes("--all-status") ? ["active", "superseded", "invalidated", "archived"] : ["active", "superseded"] }));
   } else if (sub === "candidates") out(F.contradictionCandidates(facts));
   else { process.stderr.write("usage: cli.mjs facts lint|search|candidates\n"); process.exit(64); }
+} else if (cmd === "backlinks") {
+  const { findBacklinks } = await import("./backlinks.mjs");
+  const i = args.indexOf("--limit");
+  out(findBacklinks(fs.realpathSync(root), args.filter((a) => !a.startsWith("--") && a !== args[i + 1])[0] ?? "", { limit: i >= 0 ? Number(args[i + 1]) : 200 }));
 } else if (cmd === "blind") {
   const { findBlindLinks } = await import("./manager/move.mjs");
   const i = args.indexOf("--limit");

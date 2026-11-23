@@ -97,3 +97,33 @@ test("overlay: staged pages resolve, replace disk content, and can be cleared", 
   v.clearOverlay();
   assert.equal(v.checkLink("[[New Page]]").ok, false);
 });
+
+test("backlinks: resolved like Obsidian: bare, suffix, full, relative Markdown, case, aliases, frontmatter, embeds; ambiguous names are reported apart", async () => {
+  const { findBacklinks } = await import("../src/backlinks.mjs");
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "bl-"));
+  const w = (rel, t) => { fs.mkdirSync(path.dirname(path.join(d, rel)), { recursive: true }); fs.writeFileSync(path.join(d, rel), t); };
+  w("Knowledge/Entities/People/Sarah Chen.md", "---\nkind: entity\naliases:\n  - Dr Chen\n---\n# Sarah Chen\n");
+  w("Knowledge/Facts/2026/f1.md", '---\nkind: fact\nabout:\n  - "[[Sarah Chen]]"\n---\nBody.\n');
+  w("A/bare.md", "See [[Sarah Chen]] and [[sarah chen#Intro|her]].\n");
+  w("A/suffix.md", "Path [[People/Sarah Chen]] and full [[Knowledge/Entities/People/Sarah Chen.md]].\n");
+  w("A/rel.md", "Relative [x](../Knowledge/Entities/People/Sarah%20Chen.md#Intro) and root [y](/Knowledge/Entities/People/Sarah%20Chen.md).\n");
+  w("A/alias.md", "Called [[Dr Chen]] in the letter. Embed ![[Sarah Chen]].\n");
+  w("A/code.md", "In code `[[Sarah Chen]]` and\n```\n[[Sarah Chen]]\n```\n");
+  w("A/other.md", "A different note: [[Chen Family]] and [[Sarah Chen Park]].\n");
+  w("Chen Family.md", "x\n"); w("Sarah Chen Park.md", "x\n");
+  const r = findBacklinks(d, "Sarah Chen");
+  assert.equal(r.ok, true);
+  const by = (f) => r.hits.filter((h) => h.from === f);
+  assert.deepEqual(by("Knowledge/Facts/2026/f1.md").map((h) => [h.in, h.form]), [["frontmatter", "bare"]]);
+  assert.deepEqual(by("A/bare.md").map((h) => h.form), ["bare", "bare"]);
+  assert.deepEqual(by("A/suffix.md").map((h) => h.form), ["suffix", "full"]);
+  assert.deepEqual(by("A/rel.md").map((h) => h.form), ["relative", "full"]);
+  assert.deepEqual(by("A/alias.md").map((h) => [h.via, h.embed]), [["alias", false], ["link", true]]);
+  assert.equal(by("A/code.md").length + by("A/other.md").length, 0);
+  assert.equal(r.sources, 5); assert.equal(by("A/bare.md")[0].line, 1); assert.match(by("A/bare.md")[0].context, /See/);
+  // the same name in two folders: bare links resolve to the shortest path; the other note sees them as POSSIBLE
+  w("Z/Deep/Folder/Sarah Chen.md", "second\n");
+  const r2 = findBacklinks(d, "Z/Deep/Folder/Sarah Chen");
+  assert.equal(r2.total, 0); assert.ok(r2.possible.length >= 3);
+  assert.equal(findBacklinks(d, "No Such Note").ok, false);
+});

@@ -106,7 +106,7 @@ export function parseLinks(text) {
 }
 
 /** Where does this link point, seen from the note `srcRel`? Markdown links may be relative to the note's folder. */
-function resolveLink(idx, link, srcRel) {
+export function resolveLink(idx, link, srcRel) {
   if (link.kind === "md" && !link.target.startsWith("/")) {
     const rel = path.posix.normalize(path.posix.join(path.posix.dirname(srcRel), link.target));
     if (!rel.startsWith("..")) { const k = low(rel); const hit = idx.byPath.get(k); if (hit) return best(hit); }

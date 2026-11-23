@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { normalizeWikiPath } from "./wikipath.mjs";
 import { findBlock, findSection, findRange } from "./elements.mjs";
+import { findBacklinks } from "./backlinks.mjs";
 
 const SKIP_DIRS = new Set([".git", ".obsidian", ".stfolder", ".stversions", ".syncthing", "node_modules"]);
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
@@ -176,21 +177,12 @@ export class Vault {
     return r.ok ? { ok: true, path: r.path, status: r.status } : { ok: false, error: r.error };
   }
 
+  // Incoming links, resolved the way Obsidian resolves them (bare names, path suffixes, relative Markdown links, case, aliases). See backlinks.mjs.
   backlinks(target, limit = 20) {
     const r = this.resolveTarget(target);
     if (!r.ok) return r;
-    const names = new Set([norm(path.basename(r.note.rel, ".md")), norm(r.note.title), ...[].concat(r.note.fm.aliases ?? []).map(norm)]);
-    const out = [];
-    for (const n of this.index().notes) {
-      if (n === r.note) continue;
-      const text = this.readText(n);
-      for (const l of findWikilinks(text)) {
-        const p = parseWikilink(l);
-        if (p && (names.has(norm(p.target)) || norm(p.target) === norm(r.note.rel))) { out.push(n.rel); break; }
-      }
-      if (out.length >= limit) break;
-    }
-    return { ok: true, note: r.note.rel, backlinks: out };
+    const b = findBacklinks(this.root, r.note.rel, { limit: Math.max(limit * 5, 100) });
+    return { ok: true, note: r.note.rel, backlinks: [...new Set(b.hits.map((h) => h.from))].slice(0, limit), hits: b.hits.slice(0, limit * 3), possible: b.possible.slice(0, 20), truncated: b.truncated };
   }
 
   search(query, { limit = 8, includeArchived = false, snippetLines = 3, exclude = [] } = {}) {
