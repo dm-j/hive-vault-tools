@@ -61,15 +61,16 @@ test("conflict: held with the candidate shown; an acknowledgement of THAT pair, 
   const root = mk(), s = stage(root);
   s.create(sarah()); s.commit();
   const existing = readFacts(root)[0];
-  const n = s.create(sarah({ title: "Sarah Lakeside", statement: "Dr Sarah Chen works at Lakeside Hospital.", sources: ["p2"] })).ref;
-  let r = s.commit();
+  const s2 = stage(root);                                                 // a later ingest: the first fact is now "known information"
+  const n = s2.create(sarah({ title: "Sarah Lakeside", statement: "Dr Sarah Chen works at Lakeside Hospital.", sources: ["p2"] })).ref;
+  let r = s2.commit();
   assert.equal(r.held.length, 1);
   assert.equal(r.held[0].conflicts[0].id, existing.id);
-  assert.match(s.render(r), /may conflict with fct-/);
-  assert.throws(() => s.commit({ acknowledge: [{ ref: n, with: [existing.id], reason: "no" }] }), /reason/);
-  r = s.commit({ acknowledge: [{ ref: n, with: ["fct-someone-else"], reason: "wrong pair entirely" }] });
+  assert.match(s2.render(r), /may conflict with fct-/);
+  assert.throws(() => s2.commit({ acknowledge: [{ ref: n, with: [existing.id], reason: "no" }] }), /reason/);
+  r = s2.commit({ acknowledge: [{ ref: n, with: ["fct-someone-else"], reason: "wrong pair entirely" }] });
   assert.equal(r.held.length, 1);                                         // naming a candidate that was not shown does not clear it
-  r = s.commit({ acknowledge: [{ ref: n, with: [existing.id], reason: "she holds both posts at once" }] });
+  r = s2.commit({ acknowledge: [{ ref: n, with: [existing.id], reason: "she holds both posts at once" }] });
   assert.equal(r.moved.length, 1);
   const moved = readFacts(root).find((f) => f.rel === r.moved[0].path);
   assert.match(moved.reviewed[0], new RegExp(`^${existing.id}: she holds both posts`));
@@ -88,9 +89,10 @@ test("supersede: the new fact moves, the old one becomes superseded with the rec
   assert.equal(o.superseded_by.length, 1); assert.equal(nu.supersedes.length, 1);
   assert.match(rd(root, old.rel), /my_note: keep me/);
   assert.deepEqual(lintFacts(root).findings.filter((f) => f.severity === "error"), []);
-  // a superseded fact is not a conflict candidate any more: a third fact only meets the active one
-  s.create(sarah({ title: "Another", statement: "Dr Sarah Chen works at Lakeside Hospital part time.", valid_from: "2026-10-01", sources: ["p3"] }));
-  const r2 = s.commit();
+  // a superseded fact is not a conflict candidate any more: a fact from a later ingest only meets the active one
+  const s3 = stage(root);
+  s3.create(sarah({ title: "Another", statement: "Dr Sarah Chen works at Lakeside Hospital part time.", valid_from: "2026-10-01", sources: ["p3"] }));
+  const r2 = s3.commit();
   assert.equal(r2.held[0].conflicts.length, 1);
 });
 
@@ -161,6 +163,19 @@ test("real-run fixes: unknown dates stay unknown (with `recorded`), dated events
   // a STATE (no valid_to) still meets another state about the same subject
   s.create({ title: "Role A", statement: "The briefer runs on the cheap model.", about: ["Briefer"], sources: ["p1"], valid_from: "2026-05-01", keywords: ["model"] });
   s.commit();
-  s.create({ title: "Role B", statement: "The briefer runs on the large model.", about: ["Briefer"], sources: ["p2"], valid_from: "2026-06-01", keywords: ["model"] });
-  assert.equal(s.commit().held.length, 1);
+  const s4 = stage(root);
+  s4.create({ title: "Role B", statement: "The briefer runs on the large model.", about: ["Briefer"], sources: ["p2"], valid_from: "2026-06-01", keywords: ["model"] });
+  assert.equal(s4.commit().held.length, 1);
+});
+
+test("one compile is one consistent set: a table of near-identical rows does not hold itself; a later compile still meets them", () => {
+  const root = mk(), s = stage(root);
+  for (const [i, d] of ["2026-10-29", "2027-03-04", "2027-09-18", "2028-09-08"].entries()) {
+    s.create({ title: `Row ${i}`, statement: `Zoe's next vaccine ${i} is listed as due ${d}.`, about: ["Zoe"], sources: ["p1"], keywords: ["vaccine", "due"] });
+  }
+  const r = s.commit();
+  assert.equal(r.moved.length, 4, s.render(r));
+  const later = stage(root);
+  later.create({ title: "Row X", statement: "Zoe's next vaccine 9 is listed as due 2027-01-01.", about: ["Zoe"], sources: ["p2"], keywords: ["vaccine", "due"] });
+  assert.equal(later.commit().held.length, 1);
 });

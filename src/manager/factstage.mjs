@@ -59,6 +59,7 @@ export class FactStage {
   constructor({ root, map = currentMap(), sourceDir, today, maxStaged = 40 }) {
     Object.assign(this, { root, map, sourceDir, today, maxStaged });
     this.items = new Map(); this.n = 0; this.commits = 0;
+    this.baseline = null;            // facts that existed before this compile's first commit: the only ones a new fact is gated against
   }
 
   facts() { return readFacts(this.root, { map: this.map }); }
@@ -144,6 +145,9 @@ export class FactStage {
       ack.set(a.ref, a);
     }
     let facts = this.facts();
+    // Facts from THIS compile are one consistent set written together (a table of "X is due Y" rows would otherwise hold each row against the
+    // others, and every commit would surface new candidates); only facts from earlier compiles can conflict at the gate.
+    if (!this.baseline) this.baseline = new Set(facts.map((f) => f.rel));
     const out = { moved: [], blocked: [], held: [] }, handled = new Set();
     const run = (it, stack = []) => {
       if (handled.has(it.ref)) return;
@@ -180,7 +184,7 @@ export class FactStage {
       for (const f of lint.findings) if (f.severity === "error" && (f.path === P.rel || ["not-reciprocal", "superseded-without-successor", "supersession-cycle", "link-missing"].includes(f.code))) errs.push(`${f.code}: ${f.message}`);
       if (errs.length) { it.state = "blocked"; it.notes = [...new Set(errs)]; out.blocked.push(it); return; }
 
-      const cands = conflictCandidates(P, facts2);
+      const cands = conflictCandidates(P, facts2.filter((f) => this.baseline.has(f.rel)));
       const a = ack.get(it.ref), named = new Set((a?.with ?? []).map((x) => this.findExisting(x, facts2)?.rel).filter(Boolean));
       const open = cands.filter((c) => !named.has(c.rel));
       if (open.length) { it.state = "held"; it.notes = []; out.held.push({ ...it, conflicts: open }); return; }
