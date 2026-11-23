@@ -122,8 +122,8 @@ test("backlinks: resolved like Obsidian: bare, suffix, full, relative Markdown, 
   assert.equal(by("A/code.md").length + by("A/other.md").length, 0);
   assert.equal(r.sources, 5); assert.equal(by("A/bare.md")[0].line, 1); assert.match(by("A/bare.md")[0].context, /See/);
   // the same name in two folders: bare links resolve to the shortest path; the other note sees them as POSSIBLE
-  w("Z/Deep/Folder/Sarah Chen.md", "second\n");
-  const r2 = findBacklinks(d, "Z/Deep/Folder/Sarah Chen");
+  w("Archive/Old/Entities/People/Legacy Copy/Sarah Chen.md", "second\n");
+  const r2 = findBacklinks(d, "Archive/Old/Entities/People/Legacy Copy/Sarah Chen");
   assert.equal(r2.total, 0); assert.ok(r2.possible.length >= 3);
   assert.equal(findBacklinks(d, "No Such Note").ok, false);
 });
