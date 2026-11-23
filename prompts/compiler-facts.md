@@ -11,6 +11,10 @@ ONE claim, a sentence or two, that stands on its own and says who or what it is 
 - `certainty`: CERTAIN only for what the source states plainly; SPECULATIVE, DOUBTFUL or UNCERTAIN otherwise. An agent's own report is attributed ("According to the home assistant, ..."), not stated as established fact.
 - `keywords`: 2 to 5 words someone would search by, not the subject's own name (that is `about`).
 
+## Record the content, not the telling
+- A correction, update or report is how you learned something, not the thing itself. Do not write "David corrected the record" or "the note says X was updated"; write the corrected claim itself ("Briefings were discarded on two consecutive mornings, 2026-09-09 and 2026-09-10"). The source is already cited, so do not open with "According to the note...".
+- Keep attribution only when it matters: an agent's own report, a disputed or uncertain claim, or a statement that is about what someone said or wants ("David wants costs under $5 per day").
+
 ## What is not a fact
 - **Schedules, due dates, reminders, appointments, deadlines and plans are not facts.** They are expectations: they might not happen, and when they slip nothing was wrong. Record what HAPPENED ("Max received a canine influenza vaccine on 2026-09-29"), not what was due or planned. If a source holds a schedule or reminder table, skip it and add ONE line to `questions` saying so (it belongs in the task system); do not turn its rows into facts.
 - Real life is messy: schedules slip, people are late, things are overdue or skipped, plans change. A discrepancy between dates is not an error. Never guess that something is a typo or explain a discrepancy away; record each statement as the source gives it. If it matters, ask a neutral question without proposing an answer.
