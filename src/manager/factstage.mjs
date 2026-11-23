@@ -167,6 +167,10 @@ export class FactStage {
         about: d.about, supersedes: olds.map((x) => noExt(x.rel)), superseded_by: [], sources: d.sources, keywords: d.keywords, tags: d.tags, recorded: this.today, last_verified: this.today, statement: d.statement, reviewed: [] };
       const errs = [];
       for (const x of olds) if (x.status !== "active") errs.push(`${noExt(x.rel)} is already ${x.status}: only an active fact can be superseded`);
+      // A supersession is a claim that the new fact is NEWER. Without that evidence an undated restatement would silently overwrite known information.
+      for (const x of olds) if (x.status === "active" && (!P.valid_from || (x.valid_from && P.valid_from <= x.valid_from))) {
+        errs.push(`supersedes ${noExt(x.rel)}: nothing shows this fact is newer (${P.valid_from ? `its valid_from ${P.valid_from} is not after ${x.valid_from}` : "it has no valid_from"}). If the source dates it, set valid_from. If you cannot tell which is newer, do not supersede: discard_fact and put the question in finish_compile`);
+      }
       const newOlds = olds.map((x) => ({ ...x, status: "superseded", superseded_by: [...x.superseded_by, noExt(rel)] }));
       const facts2 = facts.filter((f) => !olds.some((x) => x.rel === f.rel)).concat(newOlds, [P]);
       const lint = lintFacts(this.root, { facts: facts2, only: new Set([P.rel, ...newOlds.map((x) => x.rel)]), map: this.map });
@@ -206,7 +210,7 @@ export class FactStage {
         L.push(`  ${h.ref} "${h.data.statement}"`);
         for (const n of h.notes ?? []) L.push(`    - ${n}`);
         for (const c of h.conflicts ?? []) L.push(`    may conflict with ${c.id} (${c.rel}), valid from ${c.valid_from ?? "?"}: "${c.statement.slice(0, 200)}"`);
-        if (h.conflicts?.length) L.push(`    Check it. Then EITHER commit_facts with acknowledge [{ref:"${h.ref}", with:[${h.conflicts.map((c) => `"${c.id}"`).join(", ")}], reason:"why they do not conflict"}]; OR update_fact ${h.ref} supersedes:["<id>"] if it replaces that fact; OR invalidate_fact <id> if the old fact is wrong; OR discard_fact ${h.ref} and raise a question.`);
+        if (h.conflicts?.length) L.push(`    Check it. If they can both be true at the same time, commit_facts with acknowledge [{ref:"${h.ref}", with:[${h.conflicts.map((c) => `"${c.id}"`).join(", ")}], reason:"why they do not conflict"}]; if it REPLACES that fact and the source shows it is newer, update_fact ${h.ref} supersedes:["<id>"] with a valid_from; if the old fact is wrong, invalidate_fact <id>; if they look contradictory and you cannot tell which is right or newer, do NOT acknowledge: discard_fact ${h.ref} and raise a question.`);
       }
     }
     if (!res.blocked.length && !res.held.length) L.push("", "Nothing left to review. Call finish_compile.");

@@ -192,3 +192,21 @@ test("schedules, due dates and plans are refused as facts, with the way out; wha
     "The invoice was due when the service ended and was paid late.",
   ]) assert.doesNotThrow(() => s.create(sarah({ statement: ok, title: ok.slice(0, 20) })), ok);
 });
+
+test("supersession needs evidence the new fact is newer: undated or not-later is blocked with instructions; later is accepted", () => {
+  const root = mk(), s0 = stage(root);
+  s0.create(sarah({ valid_from: "2026-05-01" })); s0.commit();
+  const old = readFacts(root)[0];
+  const s = stage(root);
+  const undated = s.create({ title: "Undated", statement: "Dr Sarah Chen works at Lakeside Hospital.", about: ["Dr Sarah Chen"], sources: ["p2"], supersedes: [old.id] }).ref;
+  const earlier = s.create({ title: "Earlier", statement: "Dr Sarah Chen works at Harbor Clinic.", about: ["Dr Sarah Chen"], sources: ["p3"], valid_from: "2026-04-01", supersedes: [old.id] }).ref;
+  let r = s.commit();
+  assert.equal(r.moved.length, 0); assert.equal(r.blocked.length, 2);
+  assert.match(r.blocked.find((b) => b.ref === undated).notes.join(" "), /nothing shows this fact is newer \(it has no valid_from\)/);
+  assert.match(r.blocked.find((b) => b.ref === earlier).notes.join(" "), /not after 2026-05-01/);
+  assert.equal(readFacts(root)[0].status, "active");                           // nothing was overwritten
+  s.discard(earlier); s.update(undated, { valid_from: "2026-09-01" });
+  r = s.commit();
+  assert.deepEqual(r.moved.map((m) => m.ref), [undated]);
+  assert.equal(readFacts(root).find((f) => f.id === old.id).status, "superseded");
+});

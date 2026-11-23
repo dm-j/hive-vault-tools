@@ -85,7 +85,7 @@ export function factTools({ vault, fstage, sourceDir, state, maxToolCalls }) {
     });
     pi.registerTool({
       name: "commit_facts", label: "Commit facts",
-      description: "Check every staged fact and move the ones that pass into the vault. Returns what MOVED (done), what is BLOCKED (hard errors: fix with update_fact) and what is HELD (possible conflict: check it, then acknowledge with a reason, supersede, invalidate or discard). Moved facts are final; later calls show only the remainder. `acknowledge`: [{ref, with:[ids of the conflicting facts shown], reason}] says you checked and they do not conflict.",
+      description: "Check every staged fact and move the ones that pass into the vault. Returns what MOVED (done), what is BLOCKED (hard errors: fix with update_fact) and what is HELD (possible conflict: check it, then acknowledge with a reason, supersede, invalidate or discard). Moved facts are final; later calls show only the remainder. `acknowledge`: [{ref, with:[ids of the conflicting facts shown], reason}] says you checked and BOTH can be true at once; never use it when they look contradictory.",
       parameters: Type.Object({ acknowledge: Type.Optional(Type.Array(Type.Object({ ref: Type.String(), with: Type.Array(Type.String()), reason: Type.String() }))) }),
       async execute(_id, p) {
         if (++state.commits > state.maxCommits) throw new Error("too many commit attempts: call finish_compile; what is left goes to review");
