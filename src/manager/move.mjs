@@ -364,9 +364,11 @@ export function planNameFixes(root, { map = currentMap() } = {}) {
     }
   }
 
-  // em/en dashes in any segment of a file path: one move per file to the cleaned path
+  // em/en dashes in any segment of a file path: one move per file to the cleaned path. A redirect stub left by an earlier move keeps its
+  // old name on purpose (evidence links still resolve through it), so it is not renamed again.
+  const isStub = (f) => { if (!isMd(f)) return false; try { const fd = fs.openSync(path.join(root, f), "r"); const b = Buffer.alloc(200); fs.readSync(fd, b, 0, 200, 0); fs.closeSync(fd); return /^---\r?\nkind: redirect\b/.test(b.toString("utf8")); } catch { return false; } };
   for (const f of files) {
-    if (prot(f) || renamedFiles.has(f) || !hasDash(f)) continue;
+    if (prot(f) || renamedFiles.has(f) || !hasDash(f) || isStub(f)) continue;
     const cleaned = f.split("/").map(cleanName).join("/");
     out.dash.push([f, free(cleaned)]);
   }

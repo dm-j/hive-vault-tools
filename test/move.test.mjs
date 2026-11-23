@@ -133,7 +133,8 @@ test("nightly: dashes removed with links fixed, case duplicates renamed with a q
   assert.equal(rd(root, "Notes/Ref.md"), "[[2026-06-29 - Project - Annotator]]\n");
   assert.match(rd(root, "Notes/2026-06-29 — Project — Annotator.md"), /redirect_to/);   // stub for the evidence link
   assert.equal(has(root, "Q/Shared Name.md"), true);
-  assert.equal(fixNames({ vaultRoot: root, write: true }).found.caseBase, 0);
+  const again = fixNames({ vaultRoot: root, write: true });
+  assert.deepEqual(again.found, { dash: 0, caseDup: 0, caseBase: 0 });       // the stub keeps its old name and is left alone
   // same-folder case duplicates (only possible on a case-sensitive server)
   const r2 = mk({ "D/Report.md": "1\n", "D/report.md": "2\n", "L.md": "[[D/report]]\n" });
   const o = new Date(Date.now() - 86400000); fs.utimesSync(path.join(r2, "D/Report.md"), o, o);
