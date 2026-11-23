@@ -152,9 +152,10 @@ export async function runBriefing(request, opts = {}) {
   const prevPayload = session.agent.onPayload;
   session.agent.onPayload = async (payload, m) => { const final = (await prevPayload?.(payload, m)) ?? payload; tap.request(final, m); return final; };
   let lastRejection = null;
+  const rejections = [];                                       // every rejected submission, for diagnosis (validator messages only: no content beyond a short excerpt)
   session.subscribe((e) => {
     if (e.type === "message_end" && e.message?.role === "assistant") tap.response(e.message);
-    if (e.type === "tool_execution_end" && e.toolName === "submit_briefing" && e.isError) lastRejection = JSON.stringify(e.result ?? "").slice(0, 600);
+    if (e.type === "tool_execution_end" && e.toolName === "submit_briefing" && e.isError) { lastRejection = JSON.stringify(e.result ?? "").slice(0, 600); rejections.push(String(e.result?.content?.[0]?.text ?? lastRejection).slice(0, 700)); }
   });
   try {
     await session.prompt(buildUserMessage(request));
@@ -164,6 +165,6 @@ export async function runBriefing(request, opts = {}) {
   }
   // metadata only: never log content (see vault-conventions section 10)
   const meta = { ok: !!state.accepted, toolCalls: state.toolCalls, submits: state.submits, ms: Date.now() - started, model: modelId, search: searcher.stats };
-  if (!state.accepted) return { ...meta, error: "no accepted briefing", lastRejection };
+  if (!state.accepted) return { ...meta, error: "no accepted briefing", lastRejection, rejections };
   return { ...meta, structured: state.accepted, markdown: renderBriefing(state.accepted) };
 }

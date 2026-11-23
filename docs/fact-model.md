@@ -77,9 +77,27 @@ Decided with the operator 2026-11-23. The agent stages facts freely, then commit
   source's `compile_status` is `partial`.
 * Staging is in memory, never in the synced vault. `Knowledge/index.md` does not list facts (they have their own search and lint).
 
+## Entities and the briefer (2026-11-23)
+Entities are core: every name a fact is `about` should resolve to a page. The existing AI-generated entity pages are disposable.
+* **Pages are generated views** (`src/entities.mjs`): `## Current` (active facts, newest first, grouped by year past 60), `## History`
+  (superseded, with successors), `## Invalidated`; each line is `statement (CERTAINTY) [[fact]]` (the briefer's own citation format);
+  frontmatter `generated: true`, `entity_kind`, `aliases`, `built_from` (hash of the facts it was built from). Code rebuilds a page when
+  that hash changes (`entities refresh`, also after each facts-mode ingest). Unmanaged notes that already answer to a name are left alone.
+* **The entity agent** (`entity-agent.mjs`, `prompts/entity.md`) does the least a model can: one structured call per batch of NEW names
+  (at least two facts each): create (kind, canonical name, aliases), alias of a nearby page, or skip. One tool, validated and applied by code;
+  skips are remembered (`ENTITY_STATE`). Writes no prose. `cli.mjs entities plan|refresh|run [--write]`. On the 65-fact test set: 9 names,
+  2 calls, all classified sensibly.
+* **Incoming links** (`backlinks.mjs`, `cli.mjs backlinks`): resolved like Obsidian (bare names, path suffixes, relative Markdown links,
+  case, aliases, frontmatter, embeds), with line and context; ambiguous names are listed apart as `possible`. The briefer's `backlinks`
+  tool uses it.
+* **The briefer is the consumer.** `search_vault` results are re-ranked by kind (`briefing/rank.mjs`): current facts, entity pages, other
+  notes, past facts, evidence; Registry and Inbox are dropped. New tool `facts_about(name, as_of?)`: current facts, then history. On four
+  real messages the share of citations that were facts rose from 1 of 7 to 16 of 17 (ship); the review question stopped appearing as
+  knowledge. The briefer now reports each rejected submission's reason (`rejections`) for diagnosis.
+
 ## Not built yet
-* Entity/topic pages as generated views over the active facts (with the hashes of the facts they were built from).
+* Entity agent in the daemon's nightly pass (only the CLI runs it today); splitting entity pages at 200 lines beyond the by-year grouping.
 * The model judge for candidate pairs in the nightly lint, the ticket queue and budget, the citation-support verifier, findings as questions.
-* The briefer's `search_vault` does not use `searchFacts` yet; qmd hits are not yet re-ranked with `rankFacts`.
+* qmd hits are re-ranked by kind but not yet with `rankFacts` (status and date order inside the fact class).
 * Closeness for the held-conflict gate is lexical (no embeddings): it will miss differently worded conflicts. The nightly lint is the net.
 * Import of the existing vault's `Fact` / `remember` / `constraint` notes (Option B). Declaring `MANAGER_COMPILER` in Ansible.
