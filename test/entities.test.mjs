@@ -86,3 +86,32 @@ test("refresh: a changed fact set rebuilds the page; an unchanged one is left al
   assert.equal(pageFacts(readFacts(root), ["Briefer", "Recall Agent"]).length, 4);
   const st = {}; assert.equal(applyDecision(root, { name: "Passing", action: "skip" }, { state: st }).action, "skip"); assert.ok(st.passing);
 });
+
+test("entity agent: one call per batch; structure is checked in the tool, decisions are applied by code; a bad decision is rejected without blocking the rest; skips are remembered", async () => {
+  const { decideEntities, describe } = await import("../src/manager/entity-agent.mjs");
+  const { root } = mk();
+  for (const [i, n] of ["Briefer", "Briefer", "Zoe", "Zoe", "Pet vet schedule", "Pet vet schedule", "Ghost", "Ghost"].entries()) fact(root, i + 1, { about: [n] });
+  const plan = planEntities(root);
+  assert.deepEqual(plan.toCreate.map((c) => c.name).sort(), ["Briefer", "Ghost", "Pet vet schedule", "Zoe"]);
+  assert.match(describe(plan.toCreate[0]), /NAME: .*\n  \d facts:\n  > Statement/);
+  const calls = [];
+  const fakeOpen = (decisions) => async ({ factory }) => {
+    const tools = {}; factory({ registerTool: (t) => (tools[t.name] = t) });
+    return { session: { prompt: async (m) => { calls.push(m); await tools.submit_decisions.execute("id", { decisions }); } }, dispose() {} };
+  };
+  // the tool refuses an incomplete submission (so the model can fix it)
+  const decisions = [
+    { name: "Briefer", action: "create", kind: "Things", canonical: "Briefer" },
+    { name: "Zoe", action: "create", kind: "Animals" },
+    { name: "Pet vet schedule", action: "skip" },
+    { name: "Ghost", action: "create", kind: "Things", canonical: "Ghost", aliases: ["Phantom"] },
+  ];
+  const state = {};
+  await assert.rejects(() => decideEntities({ root, plan, state, open: fakeOpen(decisions.slice(0, 3)) }), /REJECTED[\s\S]*Ghost[\s\S]*no decision given/);
+  const r = await decideEntities({ root, plan, state, open: fakeOpen(decisions) });
+  assert.equal(r.calls, 1); assert.equal(calls.length >= 1, true);
+  assert.deepEqual(r.applied.map((a) => a.path).sort(), ["Knowledge/Entities/Animals/Zoe.md", "Knowledge/Entities/Things/Briefer.md", "Knowledge/Entities/Things/Ghost.md"]);
+  assert.deepEqual(r.skipped, ["Pet vet schedule"]); assert.ok(state["pet vet schedule"]);
+  assert.equal(planEntities(root, { skipped: state }).toCreate.length, 0);            // nothing is asked twice
+  assert.equal(lintFacts(root).findings.filter((f) => f.code === "about-missing").length, 2);   // only the skipped name still has no page
+});

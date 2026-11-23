@@ -12,6 +12,7 @@
 //   VAULT_ROOT=/vault [FACT_STATE=/state/fact-lint.json] node src/cli.mjs facts lint [--all]   deterministic fact lint; only changed facts and neighbours unless --all
 //   VAULT_ROOT=/vault node src/cli.mjs facts search "words" [--about X] [--tag T] [--as-of YYYY-MM-DD] [--history oldest] [--all-status]
 //   VAULT_ROOT=/vault node src/cli.mjs facts candidates   pairs of ACTIVE facts a model should compare for conflicts
+//   VAULT_ROOT=/vault [ENTITY_STATE=/state/entities.json] node src/cli.mjs entities plan|refresh [--write]|run [--write]   entity pages from facts; run asks the model to classify new names
 //   VAULT_ROOT=/vault node src/cli.mjs backlinks <note> [--limit N]   who links to a note (bare, suffix, relative, alias, frontmatter), with line and context
 //   VAULT_ROOT=/vault node src/cli.mjs blind [--limit N]   wikilinks whose target does not exist, grouped and classified
 import fs from "node:fs";
@@ -94,6 +95,20 @@ if (cmd === "read") {
     out(F.searchFacts(rr, rest.filter((a, i) => !a.startsWith("--") && !rest[i - 1]?.startsWith("--")).join(" "), { facts, about: opt("--about"), tag: opt("--tag"), keyword: opt("--keyword"), asOf: opt("--as-of"), history: opt("--history") ?? "newest", include: rest.includes("--all-status") ? ["active", "superseded", "invalidated", "archived"] : ["active", "superseded"] }));
   } else if (sub === "candidates") out(F.contradictionCandidates(facts));
   else { process.stderr.write("usage: cli.mjs facts lint|search|candidates\n"); process.exit(64); }
+} else if (cmd === "entities") {
+  const E = await import("./entities.mjs");
+  const [sub] = args, rr = fs.realpathSync(root), write = args.includes("--write");
+  const stateFile = process.env.ENTITY_STATE;
+  let state = {}; if (stateFile) { try { state = JSON.parse(fs.readFileSync(stateFile, "utf8")); } catch { /* none yet */ } }
+  if (sub === "plan") out(E.planEntities(rr, { skipped: state }));
+  else if (sub === "refresh") out(E.refreshEntities(rr, { write }));
+  else if (sub === "run") {
+    const { decideEntities } = await import("./manager/entity-agent.mjs");
+    const plan = E.planEntities(rr, { skipped: state });
+    const r = await decideEntities({ root: rr, plan, model: process.env.MANAGER_MODEL ?? "role/cheap-worker", routerUrl: process.env.ROUTER_URL ?? "http://prefixrouter:8787", state, write });
+    if (write) { r.refreshed = E.refreshEntities(rr, { write: true }); if (stateFile) fs.writeFileSync(stateFile, JSON.stringify(state)); }
+    out({ candidates: plan.toCreate.length, ...r });
+  } else { process.stderr.write("usage: cli.mjs entities plan|refresh [--write]|run [--write]\n"); process.exit(64); }
 } else if (cmd === "backlinks") {
   const { findBacklinks } = await import("./backlinks.mjs");
   const i = args.indexOf("--limit");

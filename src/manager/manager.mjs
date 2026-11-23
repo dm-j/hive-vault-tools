@@ -6,6 +6,7 @@ import { currentMap } from "../vault-map.mjs";
 import { registerOriginal, isStable, repairOrphans } from "./ingest.mjs";
 import { Stage } from "./stage.mjs";
 import { FactStage } from "./factstage.mjs";
+import { refreshEntities } from "../entities.mjs";
 import { patchMeta, renderFrontmatter, writeAtomic } from "./fm.mjs";
 import { ensureRepo, commitAll } from "./git.mjs";
 import { writeIndex } from "./index.mjs";
@@ -80,6 +81,7 @@ export async function ingestFile(vaultRoot, inboxAbs, { gitDir, compile, now = n
     appendLog(root, `- ${iso(now)} ingest ${reg.h8} -> ${moved.length} fact(s)${left.length ? `, ${left.length} left for review` : ""}`);
     const qs = [...(res.questions ?? []), ...left.map((l) => `${l.state} (${l.ref}) ${l.title}: ${l.statement ?? ""} ${l.notes.join("; ")}`.trim())];
     const q = qs.length ? writeQuestion(root, reg.h8, reg.dir, now, "Raised by the compile step:", qs) : null;
+    if (moved.length) refreshEntities(root, { write: true });                 // generated pages follow their facts (deterministic; no-op when there are none)
     const c = commitAll(root, gitDir, `compile ${reg.h8}: ${moved.length} fact(s)${left.length ? `, ${left.length} for review` : ""}`);
     return { status: moved.length ? (left.length ? "partial" : "compiled") : "skipped", dir: reg.dir, pages: moved, question: q, commit: c, toolCalls: res.toolCalls, submits: res.submits, ms: Date.now() - started };
   }
