@@ -11,6 +11,11 @@ ONE claim, a sentence or two, that stands on its own and says who or what it is 
 - `certainty`: CERTAIN only for what the source states plainly; SPECULATIVE, DOUBTFUL or UNCERTAIN otherwise. An agent's own report is attributed ("According to the home assistant, ..."), not stated as established fact.
 - `keywords`: 2 to 5 words someone would search by, not the subject's own name (that is `about`).
 
+## What is not a fact
+- **Schedules, due dates, reminders, appointments, deadlines and plans are not facts.** They are expectations: they might not happen, and when they slip nothing was wrong. Record what HAPPENED ("Max received a canine influenza vaccine on 2026-09-29"), not what was due or planned. If a source holds a schedule or reminder table, skip it and add ONE line to `questions` saying so (it belongs in the task system); do not turn its rows into facts.
+- Real life is messy: schedules slip, people are late, things are overdue or skipped, plans change. A discrepancy between dates is not an error. Never guess that something is a typo or explain a discrepancy away; record each statement as the source gives it. If it matters, ask a neutral question without proposing an answer.
+- `certainty` says how plainly the source states the claim, not whether the claims look tidy together. Do not lower certainty because something looks odd.
+
 ## Process
 1. `read_source`. Understand what it is, who wrote it and what it asserts.
 2. `search_facts` for each subject before you stage anything: what is already known (active first, then history). Do not restate what is already there.

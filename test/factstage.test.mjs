@@ -171,11 +171,24 @@ test("real-run fixes: unknown dates stay unknown (with `recorded`), dated events
 test("one compile is one consistent set: a table of near-identical rows does not hold itself; a later compile still meets them", () => {
   const root = mk(), s = stage(root);
   for (const [i, d] of ["2026-10-29", "2027-03-04", "2027-09-18", "2028-09-08"].entries()) {
-    s.create({ title: `Row ${i}`, statement: `Zoe's next vaccine ${i} is listed as due ${d}.`, about: ["Zoe"], sources: ["p1"], keywords: ["vaccine", "due"] });
+    s.create({ title: `Row ${i}`, statement: `Zoe received vaccine ${i} on ${d}.`, about: ["Zoe"], sources: ["p1"], keywords: ["vaccine", "due"] });
   }
   const r = s.commit();
   assert.equal(r.moved.length, 4, s.render(r));
   const later = stage(root);
-  later.create({ title: "Row X", statement: "Zoe's next vaccine 9 is listed as due 2027-01-01.", about: ["Zoe"], sources: ["p2"], keywords: ["vaccine", "due"] });
+  later.create({ title: "Row X", statement: "Zoe received vaccine 9 on 2027-01-01.", about: ["Zoe"], sources: ["p2"], keywords: ["vaccine", "due"] });
   assert.equal(later.commit().held.length, 1);
+});
+
+test("schedules, due dates and plans are refused as facts, with the way out; what happened is accepted", () => {
+  const s = stage(mk());
+  for (const bad of [
+    "Max's canine influenza vaccine is listed as due 2026-09-08.", "Zoe's next Cytopoint injection is due on 2026-10-29.", "Dr Chen has an appointment on 4 December.",
+    "The scan is scheduled for 4 December.", "David plans to travel to Lisbon in March.", "The briefer will use the large model.", "Windsor's Solensia is shown as due 2026-10-30.",
+  ]) assert.throws(() => s.create(sarah({ statement: bad })), /schedule, due date or plan/, bad);
+  assert.match((() => { try { s.create(sarah({ statement: "Max's canine influenza vaccine is due." })); } catch (e) { return e.message; } })(), /task system/);
+  for (const ok of [
+    "Max received a canine influenza vaccine on 2026-09-29.", "Dr Chen moved the scan to 4 December.", "The lease ends on 2027-05-31.", "The briefer ran on the large model until 2026-09-01.",
+    "The invoice was due when the service ended and was paid late.",
+  ]) assert.doesNotThrow(() => s.create(sarah({ statement: ok, title: ok.slice(0, 20) })), ok);
 });

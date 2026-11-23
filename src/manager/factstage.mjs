@@ -34,6 +34,15 @@ function patchFact(text, { status, successor, validTo, reason }) {
   return `---\n${fm}\n---` + text.slice(m[0].length);
 }
 
+// Schedules, due dates, plans and appointments are expectations, not facts: they might not happen, and when they slip nothing was "wrong".
+// The vault records what HAPPENED. (They belong in the task or calendar system.) A cheap model drifts on prompt wording alone, so shape-check it.
+const EXPECTATION = [
+  /\b(?:is|are)\s+(?:\w+\s+){0,3}?due\b/i, /\bdue\s+(?:on|by|in|date)\b/i, /\b(?:next|upcoming)\s+\w+\s+(?:is\s+)?due\b/i,
+  /\bscheduled\s+(?:for|on|to)\b/i, /\b(?:appointment|reminder|deadline)\s+(?:is\s+)?(?:on|at|for|by)\b/i,
+  /\b(?:will|plans?\s+to|is\s+going\s+to|intends?\s+to|is\s+expected\s+to|is\s+planned)\b/i,
+];
+export const looksLikeExpectation = (statement) => EXPECTATION.some((re) => re.test(statement));
+
 export class FactStage {
   constructor({ root, map = currentMap(), sourceDir, today, maxStaged = 40 }) {
     Object.assign(this, { root, map, sourceDir, today, maxStaged });
@@ -68,6 +77,7 @@ export class FactStage {
     if (!str(d.title)) throw new Error("a fact needs a short title (it becomes the file name)");
     d.statement = str(d.statement);
     if (!d.statement) throw new Error("a fact needs a statement: ONE claim");
+    if (looksLikeExpectation(d.statement)) throw new Error("this reads as a schedule, due date or plan. Those are not facts (they might not happen, and when they slip nothing was wrong). Record only what HAPPENED, as it happened. If the source holds a schedule, skip it and mention it in finish_compile's questions as one line so it can go to the task system");
     if (d.statement.length > 400 || /\n\s*\n/.test(d.statement)) throw new Error("a fact is one short claim (a sentence or two, under 400 characters, one paragraph): split it into several facts");
     d.about = [].concat(d.about ?? []).map((x) => String(x).replace(/^\[\[|\]\]$/g, "").trim()).filter(Boolean);
     d.sources = [].concat(d.sources ?? []).map((x) => this.expandSource(x)).filter(Boolean);
