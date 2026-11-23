@@ -39,3 +39,22 @@ test("names: collisions and illegal names fail, typographic names only warn", ()
   assert.equal(lintNames(e).ok, true);
   assert.equal(lintNames(e).warnings.length, 1);
 });
+
+test("length: a soft limit of 200 lines on compiled pages; facts, evidence and code-maintained files are exempt; sections show where to cut", async () => {
+  const { lintLength } = await import("../src/lint.mjs");
+  const body = (n, head) => `${head}\n` + Array.from({ length: n }, (_, i) => `line ${i}`).join("\n") + "\n";
+  const d = vault({
+    "Knowledge/Entities/People/Big.md": `# Big\n\n## Early life\n${body(40, "")}\n## Career\n${body(150, "")}\n## Later\n${body(20, "")}`,
+    "Knowledge/Entities/People/Small.md": body(50, "# Small"),
+    "Knowledge/Facts/2026/2026-01-01 - Fact - x.md": body(300, "# huge"),
+    "Knowledge/index.md": body(500, "# index"),
+    "Originals/2026/11/ab-x/meta.md": body(500, "# source"),
+    "Notes/loose.md": body(300, "# outside knowledge"),
+  });
+  const r = lintLength(d, { map: buildMap() });
+  assert.deepEqual(r.files.map((f) => f.file), ["Knowledge/Entities/People/Big.md"]);
+  assert.equal(r.files[0].splitAt[0].section, "Career");
+  assert.ok(r.files[0].over > 0);
+  assert.equal(lintLength(d, { map: buildMap(), all: true }).files.length, 2);       // Notes/loose.md counts with --all
+  assert.equal(lintLength(d, { map: buildMap(), limit: 400 }).over, 0);
+});

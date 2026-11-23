@@ -89,7 +89,8 @@ export function compilerTools({ vault, stage, sourceDir, state, maxToolCalls }) 
         const v = stage.validate({ allowEmpty: empty });
         if (!v.ok) throw new Error("REJECTED:\n- " + v.errors.join("\n- "));
         state.submitted = { summary: p.summary, noKnowledgeReason: p.no_knowledge_reason, questions: p.questions ?? [] };
-        return text("Accepted. Reply with one word.");
+        const long = [...stage.touched].map((r) => [r, (stage.current(r) ?? "").split("\n").length]).filter(([, n]) => n > 200);
+        return text("Accepted. Reply with one word." + (long.length ? ` (Soft limit: ${long.map(([r, n]) => `${r} is ${n} lines`).join(", ")}; over 200 lines a page should be split, the next maintenance pass will flag it.)` : ""));
       },
     });
   };

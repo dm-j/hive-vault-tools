@@ -55,6 +55,13 @@ The body is ONE statement. Wikilink values are quoted (Obsidian reads an unquote
   `--history oldest`); invalidated and archived only on request; filters `about`, `tag`, `keyword`, `asOf` (facts true on that date). Each
   hit names its successor. `rankFacts` applies the same order to any retriever's hits (qmd). CLI: `cli.mjs facts search`.
 
+## Soft size limit (operator, 2026-11-23)
+A note over **200 lines** should be split. It is a warning, never a block: `lint.mjs length <vault> [--all] [--limit N]` lists compiled pages
+(`Knowledge/`, minus facts and the code-maintained `index.md`/`log.md`/`SCHEMA.md`) over the limit with their `##` sections by size, biggest
+first, as the places to cut; `--all` covers every note outside evidence. The page compiler's accepted-message names any page it touched that is
+over the limit. Facts are exempt (one short claim; `not-atomic` is their check); evidence is exempt. Splitting itself (moving the largest
+sections to their own pages and linking them) is a later maintenance step and goes through the wikilink-aware move.
+
 ## Compile: stage, commit, review the remainder (built, behind `MANAGER_COMPILER=facts`; default stays the page compiler)
 Decided with the operator 2026-11-23. The agent stages facts freely, then commits; nothing is checked or written until the commit.
 * **Tools** (`src/manager/compile-facts.mjs`): `read_source`, `search_facts`, `search_pages`, `read_fact`, `create_fact`, `update_fact`,
