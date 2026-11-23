@@ -204,3 +204,25 @@ and quotes: ids are found at any depth, an inner id reads just its own element, 
 text). Text comes back raw (quote markers kept) so it can be replaced faithfully. Every result carries `startLine` and `endLine` (absolute,
 inclusive) and, for a block, `idLine` and `blockKind`; they are the addresses a future edit action (replace, insert before or after) will use.
 A duplicate id uses the first and says so. A heading literally named like `L12` loses to the line-range reading.
+
+## Wikilink-aware move/rename, name hygiene, blind links (2026-11-23, unreleased)
+
+`src/manager/move.mjs`. Every move or rename in the vault goes through it, because a bare `mv` breaks links and citations pin paths. The
+compile agent has no delete, rename or shell tool (its tools are read, list, search, create, update, submit), so this is the only way a
+name changes; it is the Pi counterpart of a "block `mv` and point at the tool" hook.
+
+* `planMoves` (writes nothing) then `applyPlan` (snapshot commit, rewrite, move, commit). CLI: `cli.mjs move FROM TO [--apply] [--stub]`.
+* Rewrites every inbound link (wikilink, embed, Markdown link; `#heading`, `#^block`, `|alias` kept), minimally: a style that still resolves
+  stays as written. A rename that makes a bare name ambiguous path-qualifies the links that depended on it.
+* **Refuses, with a code and a reason, and touches nothing:** `case-collision` (same folder, names differ only by case), `case-ambiguity`
+  (another note elsewhere with the same name in another case), `bad-name` (em/en dash, a character Windows cannot hold, trailing dot or space,
+  reserved name, changed extension), `exists`, `not-found`, `protected` (evidence, Inbox, Registry have their own owners), `duplicate-target`,
+  `unrewritable-links` (links inside evidence would break: refused unless `--stub`, which leaves a `redirect_to` note at the old path).
+* A case-only rename is done in two steps so it works on case-insensitive replicas.
+* **Nightly** (`MANAGER_NAMES_HOUR`, default 03:00 local; paused manager only reports): em/en dashes become hyphens, same-folder case duplicates
+  keep the oldest and the other becomes `name (case-dup)` with a question in `Registry/Questions`, and names that differ only by case across
+  folders take the oldest spelling. Collisions get ` (2)`. `cli.mjs names` shows what it would do.
+* `cli.mjs blind` lists wikilinks whose target does not exist, grouped and classified: `moved` (a note of that name exists elsewhere, a link to
+  fix; hyphen versus em dash included), `entity` (a bare name: a candidate for a new entity page), `path`, `attachment`.
+* Not yet wired: a Pi tool for the compile agent (moves apply at once, not in the staged overlay, so it needs a decision), the `.canvas` files
+  (links inside them are not rewritten), and the Ansible declaration of `MANAGER_NAMES_HOUR`.

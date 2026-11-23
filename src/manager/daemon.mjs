@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { initVault, ingestFile, sweepInbox, repairOrphans } from "./manager.mjs";
 import { maintain } from "./maintenance.mjs";
+import { fixNames } from "./move.mjs";
 // compile.mjs (Pi SDK) is imported lazily in main(), so the loop logic here needs no model dependencies.
 
 const defaultLog = (o) => console.log(JSON.stringify({ t: new Date().toISOString(), svc: "manager", ...o }));
@@ -76,9 +77,21 @@ export async function main(env = process.env) {
   const status = { conflicts: 0 };
   const maintEveryMs = Number(env.MANAGER_MAINT_S ?? 300) * 1000;
   let lastMaint = 0;
+  // Nightly name hygiene (em/en dashes out, case duplicates and ambiguities fixed, links kept intact): once a day at NAMES_HOUR (local,
+  // default 03). The day is remembered next to the git history, outside the vault.
+  const namesHour = Number(env.MANAGER_NAMES_HOUR ?? 3), stampFile = path.join(gitDir, "names-last-run");
+  const nightly = (write) => {
+    const t = new Date(), day = t.toLocaleDateString("sv");
+    if (t.getHours() !== namesHour) return;
+    let last = ""; try { last = fs.readFileSync(stampFile, "utf8").trim(); } catch { /* never run */ }
+    if (last === day) return;
+    const r = fixNames({ vaultRoot, gitDir, write, log });
+    if (!write) log({ names: "would fix", ...r.found });
+    else if (r.skipped.length === 0) { try { fs.writeFileSync(stampFile, day); } catch { /* retry next pass */ } }
+  };
   const step = makeStepper({
     control: env.MANAGER_CONTROL, log, status,
-    maintFn: (write) => { if (Date.now() - lastMaint < maintEveryMs) return null; lastMaint = Date.now(); return maintain({ vaultRoot, gitDir, write, mode: env.MANAGER_RECONCILE ?? "full", log }); },
+    maintFn: (write) => { if (Date.now() - lastMaint < maintEveryMs) return null; lastMaint = Date.now(); nightly(write); return maintain({ vaultRoot, gitDir, write, mode: env.MANAGER_RECONCILE ?? "full", log }); },
     init: () => initVault(vaultRoot, gitDir), repair: () => repairOrphans(vaultRoot),
     tickFn: () => tick({ vaultRoot, gitDir, capturedWriters: captured, precheck: () => routerUp(routerUrl), ingest, log }),
   });

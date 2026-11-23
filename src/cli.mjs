@@ -7,6 +7,9 @@
 //   VAULT_ROOT=/vault GIT_DIR=/state/git node src/cli.mjs init
 //   VAULT_ROOT=/vault GIT_DIR=/state/git node src/cli.mjs ingest /vault/00-Inbox/<writer>/<file>
 //   VAULT_ROOT=/vault GIT_DIR=/state/git node src/cli.mjs sweep   (ingest every stable Inbox file, one at a time)
+//   VAULT_ROOT=/vault GIT_DIR=/state/git node src/cli.mjs move FROM TO [--apply] [--stub]   wikilink-aware move/rename (dry run unless --apply)
+//   VAULT_ROOT=/vault GIT_DIR=/state/git node src/cli.mjs names [--apply]   what the nightly name hygiene would change (em/en dashes, case)
+//   VAULT_ROOT=/vault node src/cli.mjs blind [--limit N]   wikilinks whose target does not exist, grouped and classified
 import fs from "node:fs";
 import { Vault } from "./vault.mjs";
 
@@ -56,7 +59,21 @@ if (cmd === "read") {
   }
   out(results);
   process.exit(results.some((r) => r.status === "error" || r.status === "compile-failed") ? 2 : 0);
+} else if (cmd === "move") {
+  const { moveNote } = await import("./manager/move.mjs");
+  const [from, to] = args.filter((a) => !a.startsWith("--"));
+  const r = moveNote({ vaultRoot: root, gitDir: process.env.GIT_DIR, from, to, apply: args.includes("--apply"), stub: args.includes("--stub") });
+  out(r);
+  process.exit(r.ok ? 0 : 2);
+} else if (cmd === "names") {
+  const { fixNames, planNameFixes } = await import("./manager/move.mjs");
+  const apply = args.includes("--apply");
+  out(apply ? fixNames({ vaultRoot: root, gitDir: process.env.GIT_DIR, write: true }) : planNameFixes(fs.realpathSync(root)));
+} else if (cmd === "blind") {
+  const { findBlindLinks } = await import("./manager/move.mjs");
+  const i = args.indexOf("--limit");
+  out(findBlindLinks(fs.realpathSync(root), { limit: i >= 0 ? Number(args[i + 1]) : 50 }));
 } else {
-  process.stderr.write("usage: cli.mjs brief|read <wikilink>|search <words>|append|init|ingest <file>|sweep\n");
+  process.stderr.write("usage: cli.mjs brief|read <wikilink>|search <words>|append|init|ingest <file>|sweep|move <from> <to>|names|blind\n");
   process.exit(64);
 }
