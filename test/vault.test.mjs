@@ -127,3 +127,18 @@ test("backlinks: resolved like Obsidian: bare, suffix, full, relative Markdown, 
   assert.equal(r2.total, 0); assert.ok(r2.possible.length >= 3);
   assert.equal(findBacklinks(d, "No Such Note").ok, false);
 });
+
+test("briefing rank: current facts first, then pages, notes, past facts, evidence; Registry and Inbox dropped; order kept within a class; legacy layouts unchanged", async () => {
+  const { rerank } = await import("../src/briefing/rank.mjs");
+  const { buildMap } = await import("../src/vault-map.mjs");
+  const map = buildMap();
+  const r = (p, status = "active") => ({ path: p, status, snippets: [] });
+  const out = rerank([
+    r("Originals/2026/11/ab-x/meta.md"), r("Registry/Questions/q1.md"), r("Notes/curated.md"), r("Knowledge/Facts/2026/old.md", "superseded"),
+    r("Knowledge/Entities/Animals/Zoe.md"), r("Knowledge/Facts/2026/now1.md"), r("00-Inbox/drop.md"), r("Knowledge/Facts/2026/now2.md"), r("Journal/Digests/Daily/2026/11/23.md"),
+  ], { map });
+  assert.deepEqual(out.map((x) => x.path), ["Knowledge/Facts/2026/now1.md", "Knowledge/Facts/2026/now2.md", "Knowledge/Entities/Animals/Zoe.md", "Notes/curated.md", "Knowledge/Facts/2026/old.md", "Originals/2026/11/ab-x/meta.md", "Journal/Digests/Daily/2026/11/23.md"]);
+  assert.deepEqual(out.map((x) => x.kind), ["fact", "fact", "page", "note", "past fact", "source", "source"]);
+  const legacy = ["A/one.md", "B/two.md", "C/three.md"].map((p) => r(p));
+  assert.deepEqual(rerank(legacy, { map }).map((x) => x.path), legacy.map((x) => x.path));
+});

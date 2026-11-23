@@ -1,5 +1,7 @@
 // Run a briefing: a Pi SDK session with read-only vault tools and a validating submit tool.
 import fs from "node:fs";
+import { rerank } from "./rank.mjs";
+import { searchFacts } from "../facts.mjs";
 import os from "node:os";
 import path from "node:path";
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
@@ -30,9 +32,24 @@ export function seekerTools({ vault, searcher, context, format, state, maxToolCa
       }),
       async execute(_id, p) {
         guardBudget();
-        const r = await searcher.search(p.query, { keywords: p.keywords, limit: Math.min(p.limit ?? 8, 15), includeArchived: !!p.include_archived });
+        const want = Math.min(p.limit ?? 8, 15);
+        const found = await searcher.search(p.query, { keywords: p.keywords, limit: Math.min(want * 2, 30), includeArchived: !!p.include_archived });
+        const r = rerank(found).slice(0, want);
         if (!r.length) return text("(no matches)");
-        return text(r.map((x) => `${x.path}  [${x.status}${x.lastVerified ? ", verified " + x.lastVerified : ""}]\n${x.snippets.map((s) => "  | " + s).join("\n")}`).join("\n\n"));
+        return text(r.map((x) => `${x.path}  [${x.kind}, ${x.status}${x.lastVerified ? ", verified " + x.lastVerified : ""}]\n${x.snippets.map((s) => "  | " + s).join("\n")}`).join("\n\n"));
+      },
+    });
+    pi.registerTool({
+      name: "facts_about",
+      label: "Facts about",
+      description: "Everything known about a named person, animal, place, organisation or project: CURRENT facts first, then superseded ones in date order (history). Each line ends with the fact's path: cite it as [[path]]. Prefer this to searching when the conversation names someone or something. `as_of` (YYYY-MM-DD) limits to what was true on that date.",
+      parameters: Type.Object({ name: Type.String({ description: "the name as used (an alias is fine)" }), as_of: Type.Optional(Type.String()), limit: Type.Optional(Type.Number()) }),
+      async execute(_id, p) {
+        guardBudget();
+        const lim = Math.min(p.limit ?? 12, 25);
+        const hits = searchFacts(vault.root, "", { about: p.name, asOf: p.as_of, limit: lim, include: ["active", "superseded"] });
+        if (!hits.length) return text(`(no facts about ${p.name}; try search_vault)`);
+        return text(hits.map((h) => `[${h.status}] ${h.statement}${h.valid_from ? ` (from ${h.valid_from}${h.valid_to && h.valid_to !== h.valid_from ? " to " + h.valid_to : ""})` : ""} (${h.certainty ?? "CERTAIN"}) -> [[${h.path.replace(/\.md$/, "")}]]${h.superseded_by?.length ? `\n   superseded by ${h.superseded_by.join(", ")}` : ""}`).join("\n"));
       },
     });
     pi.registerTool({
@@ -125,7 +142,7 @@ export async function runBriefing(request, opts = {}) {
   await loader.reload();
   const { session } = await createAgentSession({
     cwd: "/tmp", agentDir, model, thinkingLevel: "off", modelRuntime, resourceLoader: loader,
-    tools: ["search_vault", "read_wiki_path", "backlinks", "submit_briefing"],
+    tools: ["search_vault", "facts_about", "read_wiki_path", "backlinks", "submit_briefing"],
     sessionManager: SessionManager.inMemory("/tmp"),
     // cacheWarming defaults to "idle" in Pi, which sends extra requests of its own. Never here: one request per step, ours.
     settingsManager: SettingsManager.inMemory({ cacheWarming: "off", compaction: { enabled: false }, retry: { enabled: true, maxRetries: 1 } }),

@@ -53,3 +53,9 @@ Citations are wikilinks to the exact note, heading or block that supports the cl
 
 ## Limits
 You have a limited number of tool calls. Stop searching when you have enough and submit.
+
+## Facts and entity pages (when the vault has them)
+- When the conversation names a person, animal, place, organisation or project, call `facts_about` with that name first: it returns the CURRENT facts, then history. Each line ends with its path; cite that path.
+- Prefer citing a fact to citing the source paragraph it came from. Cite a source (originals, digests) only when no fact says it.
+- Facts marked superseded are history: mention them only when the change itself matters, and say so.
+- Entity pages (`Knowledge/Entities/...`) list a subject's facts; reading one is a quick way to see everything at once.
