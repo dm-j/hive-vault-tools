@@ -33,6 +33,7 @@ export function parseFact(rel, text) {
     valid_from: data.valid_from ? String(data.valid_from) : undefined, valid_to: data.valid_to ? String(data.valid_to) : undefined,
     last_verified: data.last_verified ? String(data.last_verified) : undefined,
     keywords: list(data.keywords), tags: list(data.tags), statement: body.trim(),
+    reviewed: list(data.reviewed), invalidated_reason: data.invalidated_reason ? String(data.invalidated_reason) : undefined,
   };
   for (const k of LINK_FIELDS) f[k] = list(data[k]).map(unwrap);
   return f;
@@ -54,6 +55,8 @@ export function renderFact(f) {
   arr("sources", f.sources, true);
   arr("keywords", f.keywords, false);
   arr("tags", f.tags, false);
+  if (f.reviewed?.length) arr("reviewed", f.reviewed, false);
+  if (f.invalidated_reason) lines.push(`invalidated_reason: ${JSON.stringify(f.invalidated_reason)}`);
   if (f.last_verified) lines.push(`last_verified: ${f.last_verified}`);
   lines.push("---", "", f.statement.trim(), "");
   return lines.join("\n");

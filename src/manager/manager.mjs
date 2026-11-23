@@ -5,6 +5,7 @@ import { Vault } from "../vault.mjs";
 import { currentMap } from "../vault-map.mjs";
 import { registerOriginal, isStable, repairOrphans } from "./ingest.mjs";
 import { Stage } from "./stage.mjs";
+import { FactStage } from "./factstage.mjs";
 import { patchMeta, renderFrontmatter, writeAtomic } from "./fm.mjs";
 import { ensureRepo, commitAll } from "./git.mjs";
 import { writeIndex } from "./index.mjs";
@@ -36,7 +37,7 @@ function writeQuestion(vaultRoot, h8, dir, now, reason, questions = []) {
   return rel;
 }
 
-export async function ingestFile(vaultRoot, inboxAbs, { gitDir, compile, now = new Date(), capturedWriters = [], agentWriters }) {
+export async function ingestFile(vaultRoot, inboxAbs, { gitDir, compile, now = new Date(), capturedWriters = [], agentWriters, factsMode = false }) {
   const root = fs.realpathSync(vaultRoot);
   const started = Date.now();
   const reg = registerOriginal(root, inboxAbs, { now, capturedWriters, agentWriters });
@@ -55,12 +56,33 @@ export async function ingestFile(vaultRoot, inboxAbs, { gitDir, compile, now = n
 
   const vault = new Vault(root);
   const meta = vault.readLink(`[[${reg.dir}/meta]]`);
-  const stage = new Stage(vault, { sourceDir: reg.dir, sourceId: reg.id, today: iso(now).slice(0, 10) });
+  const today = iso(now).slice(0, 10);
+  const stage = factsMode ? null : new Stage(vault, { sourceDir: reg.dir, sourceId: reg.id, today });
+  const fstage = factsMode ? new FactStage({ root, sourceDir: reg.dir, today }) : null;
   const schemaPath = path.join(root, "Knowledge/SCHEMA.md");
-  const schemaText = fs.existsSync(schemaPath) ? fs.readFileSync(schemaPath, "utf8") : fs.readFileSync(path.join(here, "../../templates/SCHEMA.md"), "utf8");
+  const schemaText = fs.existsSync(schemaPath) ? fs.readFileSync(schemaPath, "utf8") : fs.readFileSync(path.join(here, factsMode ? "../../templates/SCHEMA-facts.md" : "../../templates/SCHEMA.md"), "utf8");
   let res;
-  try { res = await compile({ vault, stage, sourceDir: reg.dir, schemaText }); }
+  try { res = await compile({ vault, stage, fstage, sourceDir: reg.dir, schemaText }); }
   catch (e) { res = { ok: false, lastError: `compile crashed: ${e.message}` }; }
+
+  if (factsMode) {
+    // Facts that moved are real and stay; what did not move becomes a question. Nothing is thrown away.
+    const moved = fstage.movedPaths(), left = fstage.leftovers();
+    if (!res.ok && !moved.length) {
+      const q = writeQuestion(root, reg.h8, reg.dir, now, `Automatic compile did not finish. Last error: ${String(res.lastError ?? "none").slice(0, 600)}`);
+      patchMeta(metaAbs, { compile_status: "failed" });
+      appendLog(root, `- ${iso(now)} compile-failed ${reg.h8}`);
+      const c = commitAll(root, gitDir, `compile ${reg.h8}: failed, queued for review`);
+      return { status: "compile-failed", dir: reg.dir, question: q, commit: c, toolCalls: res.toolCalls, ms: Date.now() - started };
+    }
+    const status = left.length || !res.ok ? "partial" : moved.length ? "done" : "skipped";
+    patchMeta(metaAbs, { compile_status: status, compiled_at: iso(now), compiled_into: moved, compile_note: res.noKnowledgeReason });
+    appendLog(root, `- ${iso(now)} ingest ${reg.h8} -> ${moved.length} fact(s)${left.length ? `, ${left.length} left for review` : ""}`);
+    const qs = [...(res.questions ?? []), ...left.map((l) => `${l.state} (${l.ref}) ${l.title}: ${l.statement ?? ""} ${l.notes.join("; ")}`.trim())];
+    const q = qs.length ? writeQuestion(root, reg.h8, reg.dir, now, "Raised by the compile step:", qs) : null;
+    const c = commitAll(root, gitDir, `compile ${reg.h8}: ${moved.length} fact(s)${left.length ? `, ${left.length} for review` : ""}`);
+    return { status: moved.length ? (left.length ? "partial" : "compiled") : "skipped", dir: reg.dir, pages: moved, question: q, commit: c, toolCalls: res.toolCalls, submits: res.submits, ms: Date.now() - started };
+  }
 
   if (!res.ok) {
     stage.discard();

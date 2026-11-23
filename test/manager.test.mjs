@@ -110,3 +110,31 @@ test("index descriptions drop citations but keep entity names", async () => {
     "---\nid: e1\nkind: entity\ntitle: Dr Chen\nstatus: active\n---\nConsultant at [[Riverside Clinic|the clinic]] and [[Elm Street]]. (CERTAIN) [[Originals/2026/11/ab12cd34-x/meta#^p1]]\n");
   assert.match(buildIndexText(root), /- \[\[Dr Chen\]\] — Consultant at the clinic and Elm Street\.$/m);
 });
+
+test("facts mode: a scripted agent stages, commits, resolves one held fact and leaves one blocked; moved facts stay, the rest becomes a question", async () => {
+  const root = tmp(), gd = tmp();
+  initVault(root, gd);
+  const p = drop(root, "", "letter.md", "Dr Chen works at Riverside Clinic.\n\nShe also moved to Lakeside Hospital in September.\n\nParking is at Elm Street.\n");
+  fs.mkdirSync(path.join(root, "Knowledge/Entities/People"), { recursive: true });
+  fs.writeFileSync(path.join(root, "Knowledge/Entities/People/Dr Chen.md"), "# Dr Chen\n");
+  const r = await ingestFile(root, p, {
+    gitDir: gd, now: NOW, factsMode: true, agentWriters: [],
+    compile: async ({ fstage }) => {
+      const a = fstage.create({ title: "Chen Riverside", statement: "Dr Chen works at Riverside Clinic.", about: ["Dr Chen"], sources: ["p1"], valid_from: "2026-01-01", keywords: ["employment"] }).ref;
+      fstage.create({ title: "Chen Lakeside", statement: "Dr Chen works at Lakeside Hospital.", about: ["Dr Chen"], sources: ["p2"], valid_from: "2026-09-01", keywords: ["employment"], supersedes: [a] });
+      fstage.create({ title: "Parking", statement: "Parking is at Elm Street.", about: ["Dr Chen"], sources: ["p9"] });
+      const res = fstage.commit();
+      assert.equal(res.moved.length, 2); assert.equal(res.blocked.length, 1);
+      return { ok: true, summary: "x", toolCalls: 4, submits: 1, questions: [] };
+    },
+  });
+  assert.equal(r.status, "partial");
+  assert.equal(r.pages.length, 2);
+  const meta = splitDoc(fs.readFileSync(path.join(root, r.dir, "meta.md"), "utf8")).data;
+  assert.equal(meta.compile_status, "partial");
+  assert.ok(r.question && fs.readFileSync(path.join(root, r.question), "utf8").includes("blocked"));
+  const { readFacts, lintFacts } = await import("../src/facts.mjs");
+  assert.deepEqual(readFacts(root).map((f) => f.status).sort(), ["active", "superseded"]);
+  assert.deepEqual(lintFacts(root).findings.filter((f) => f.severity === "error"), []);
+  assert.equal(fs.readFileSync(path.join(root, "Knowledge/index.md"), "utf8").includes("Facts/"), false);
+});

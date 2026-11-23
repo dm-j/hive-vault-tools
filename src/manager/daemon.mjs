@@ -73,7 +73,9 @@ export async function main(env = process.env) {
 
   if (!fs.existsSync(vaultRoot)) { console.error(`vault not mounted at ${vaultRoot}`); process.exit(78); }
   const { compileOriginal } = await import("./compile.mjs");
-  const ingest = (root, file, opts) => ingestFile(root, file, { ...opts, agentWriters, compile: (ctx) => compileOriginal({ ...ctx, model, routerUrl }) });
+  const factsMode = (env.MANAGER_COMPILER ?? "pages") === "facts";
+  const { compileFacts } = factsMode ? await import("./compile-facts.mjs") : {};
+  const ingest = (root, file, opts) => ingestFile(root, file, { ...opts, agentWriters, factsMode, compile: (ctx) => (factsMode ? compileFacts({ ...ctx, model, routerUrl }) : compileOriginal({ ...ctx, model, routerUrl })) });
   const status = { conflicts: 0 };
   const maintEveryMs = Number(env.MANAGER_MAINT_S ?? 300) * 1000;
   let lastMaint = 0;

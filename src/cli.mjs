@@ -42,7 +42,9 @@ if (cmd === "read") {
   process.exit(results.some((r) => r.status === "error") ? 2 : 0);
 } else if (cmd === "init" || cmd === "ingest" || cmd === "sweep") {
   const { initVault, ingestFile, sweepInbox, repairOrphans } = await import("./manager/manager.mjs");
+  const factsMode = (process.env.MANAGER_COMPILER ?? "pages") === "facts";
   const { compileOriginal } = await import("./manager/compile.mjs");
+  const { compileFacts } = factsMode ? await import("./manager/compile-facts.mjs") : {};
   const gitDir = process.env.GIT_DIR ?? "/state/git";
   const model = process.env.MANAGER_MODEL ?? "role/cheap-worker";
   const routerUrl = process.env.ROUTER_URL ?? "http://prefixrouter:8787";
@@ -53,8 +55,8 @@ if (cmd === "read") {
   repairOrphans(root);
   for (const f of files) {
     const r = await ingestFile(root, f, {
-      gitDir, capturedWriters: captured,
-      compile: (ctx) => compileOriginal({ ...ctx, model, routerUrl }),
+      gitDir, capturedWriters: captured, factsMode,
+      compile: (ctx) => (factsMode ? compileFacts({ ...ctx, model, routerUrl }) : compileOriginal({ ...ctx, model, routerUrl })),
     }).catch((e) => ({ status: "error", error: e.message }));
     // metadata only: never log content
     process.stderr.write(JSON.stringify({ status: r.status, dir: r.dir, pages: r.pages?.length, toolCalls: r.toolCalls, ms: r.ms }) + "\n");

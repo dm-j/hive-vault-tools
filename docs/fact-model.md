@@ -55,9 +55,24 @@ The body is ONE statement. Wikilink values are quoted (Obsidian reads an unquote
   `--history oldest`); invalidated and archived only on request; filters `about`, `tag`, `keyword`, `asOf` (facts true on that date). Each
   hit names its successor. `rankFacts` applies the same order to any retriever's hits (qmd). CLI: `cli.mjs facts search`.
 
+## Compile: stage, commit, review the remainder (built, behind `MANAGER_COMPILER=facts`; default stays the page compiler)
+Decided with the operator 2026-11-23. The agent stages facts freely, then commits; nothing is checked or written until the commit.
+* **Tools** (`src/manager/compile-facts.mjs`): `read_source`, `search_facts`, `search_pages`, `read_fact`, `create_fact`, `update_fact`,
+  `discard_fact`, `invalidate_fact`, `commit_facts`, `finish_compile`. Prompt `prompts/compiler-facts.md`, rules `templates/SCHEMA-facts.md`.
+* **Commit** (`src/manager/factstage.mjs`): each staged fact is checked as it moves, in staging order. Three outcomes:
+  * **moved**: passed; written; the fact it supersedes gets `status: superseded`, the reciprocal link and a `valid_to`; unknown fields survive.
+  * **blocked**: a hard error (unresolved source or block, bad date, already superseded, ...). Fix with `update_fact`. NEVER forceable.
+  * **held**: a possible conflict with an ACTIVE fact (overlapping validity, same subject, close vocabulary or shared keyword; top three shown).
+    Resolve by `commit_facts` with `acknowledge: [{ref, with: [ids shown], reason}]` (only the named pair; the reason is stored in the new
+    fact's `reviewed:`), or `supersedes`, or `invalidate_fact`, or `discard_fact`.
+* **Partial.** Moved facts are final; later commits re-check only the remainder, and the report shows only it. A fact that supersedes a
+  staged fact which did not move is held with it. After a few attempts what is left becomes a question in `Registry/Questions` and the
+  source's `compile_status` is `partial`.
+* Staging is in memory, never in the synced vault. `Knowledge/index.md` does not list facts (they have their own search and lint).
+
 ## Not built yet
-* The compile agent still writes prose pages: it needs `create_fact` / `supersede_fact` tools and a validator over this frontmatter.
-* Entity/topic pages as generated views (with the hashes of the facts they were built from, so a changed fact dirties the page).
-* The model judge for candidate pairs, the ticket queue and nightly budget, the citation-support verifier, findings as `Registry/Questions`.
-* The briefer's `search_vault` does not use `searchFacts` yet.
-* Import of the existing vault's `Fact` / `remember` / `constraint` notes (Option B).
+* Entity/topic pages as generated views over the active facts (with the hashes of the facts they were built from).
+* The model judge for candidate pairs in the nightly lint, the ticket queue and budget, the citation-support verifier, findings as questions.
+* The briefer's `search_vault` does not use `searchFacts` yet; qmd hits are not yet re-ranked with `rankFacts`.
+* Closeness for the held-conflict gate is lexical (no embeddings): it will miss differently worded conflicts. The nightly lint is the net.
+* Import of the existing vault's `Fact` / `remember` / `constraint` notes (Option B). Declaring `MANAGER_COMPILER` in Ansible.

@@ -28,7 +28,7 @@ export function buildIndexText(vaultRoot) {
   let total = 0;
   for (const n of v.index().notes) {
     if (!n.rel.startsWith("Knowledge/") || ["Knowledge/index.md", "Knowledge/log.md", "Knowledge/SCHEMA.md"].includes(n.rel)) continue;
-    if (n.rel.startsWith("Knowledge/_Archive/") || n.fm.kind === "redirect") continue;
+    if (n.rel.startsWith("Knowledge/_Archive/") || n.rel.startsWith("Knowledge/Facts/") || n.fm.kind === "redirect") continue;   // facts have their own search and lint; the catalogue lists pages
     const folder = path.posix.dirname(n.rel).replace(/^Knowledge\/?/, "") || "(root)";
     const { body } = parseFrontmatter(fs.readFileSync(n.abs, "utf8"));
     const aliases = [].concat(n.fm.aliases ?? []);
