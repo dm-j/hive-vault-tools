@@ -9,6 +9,9 @@
 //   VAULT_ROOT=/vault GIT_DIR=/state/git node src/cli.mjs sweep   (ingest every stable Inbox file, one at a time)
 //   VAULT_ROOT=/vault GIT_DIR=/state/git node src/cli.mjs move FROM TO [--apply] [--stub]   wikilink-aware move/rename (dry run unless --apply)
 //   VAULT_ROOT=/vault GIT_DIR=/state/git node src/cli.mjs names [--apply]   what the nightly name hygiene would change (em/en dashes, case)
+//   VAULT_ROOT=/vault [FACT_STATE=/state/fact-lint.json] node src/cli.mjs facts lint [--all]   deterministic fact lint; only changed facts and neighbours unless --all
+//   VAULT_ROOT=/vault node src/cli.mjs facts search "words" [--about X] [--tag T] [--as-of YYYY-MM-DD] [--history oldest] [--all-status]
+//   VAULT_ROOT=/vault node src/cli.mjs facts candidates   pairs of ACTIVE facts a model should compare for conflicts
 //   VAULT_ROOT=/vault node src/cli.mjs blind [--limit N]   wikilinks whose target does not exist, grouped and classified
 import fs from "node:fs";
 import { Vault } from "./vault.mjs";
@@ -69,6 +72,25 @@ if (cmd === "read") {
   const { fixNames, planNameFixes } = await import("./manager/move.mjs");
   const apply = args.includes("--apply");
   out(apply ? fixNames({ vaultRoot: root, gitDir: process.env.GIT_DIR, write: true }) : planNameFixes(fs.realpathSync(root)));
+} else if (cmd === "facts") {
+  const F = await import("./facts.mjs");
+  const [sub, ...rest] = args, rr = fs.realpathSync(root);
+  const opt = (n) => { const i = rest.indexOf(n); return i >= 0 ? rest[i + 1] : undefined; };
+  const facts = F.readFacts(rr);
+  if (sub === "lint") {
+    const stateFile = process.env.FACT_STATE;
+    let prev = {}; if (stateFile && !rest.includes("--all")) { try { prev = JSON.parse(fs.readFileSync(stateFile, "utf8")); } catch { /* first run: everything is dirty */ } }
+    const only = rest.includes("--all") || !stateFile ? undefined : F.dirtySet(facts, prev);
+    const r = F.lintFacts(rr, { only, facts });
+    if (stateFile) {                    // facts with an error stay dirty until fixed; clean ones are remembered
+      const bad = new Set(r.findings.filter((f) => f.severity === "error").map((f) => f.path));
+      fs.writeFileSync(stateFile, JSON.stringify(Object.fromEntries(facts.filter((f) => !bad.has(f.rel) && (only ? only.has(f.rel) || prev[f.rel] === f.hash : true)).map((f) => [f.rel, f.hash]))));
+    }
+    out(r); process.exit(r.ok ? 0 : 2);
+  } else if (sub === "search") {
+    out(F.searchFacts(rr, rest.filter((a, i) => !a.startsWith("--") && !rest[i - 1]?.startsWith("--")).join(" "), { facts, about: opt("--about"), tag: opt("--tag"), keyword: opt("--keyword"), asOf: opt("--as-of"), history: opt("--history") ?? "newest", include: rest.includes("--all-status") ? ["active", "superseded", "invalidated", "archived"] : ["active", "superseded"] }));
+  } else if (sub === "candidates") out(F.contradictionCandidates(facts));
+  else { process.stderr.write("usage: cli.mjs facts lint|search|candidates\n"); process.exit(64); }
 } else if (cmd === "blind") {
   const { findBlindLinks } = await import("./manager/move.mjs");
   const i = args.indexOf("--limit");
