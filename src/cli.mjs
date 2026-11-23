@@ -12,6 +12,7 @@
 //   VAULT_ROOT=/vault [FACT_STATE=/state/fact-lint.json] node src/cli.mjs facts lint [--all]   deterministic fact lint; only changed facts and neighbours unless --all
 //   VAULT_ROOT=/vault node src/cli.mjs facts search "words" [--about X] [--tag T] [--as-of YYYY-MM-DD] [--history oldest] [--all-status]
 //   VAULT_ROOT=/vault node src/cli.mjs facts candidates   pairs of ACTIVE facts a model should compare for conflicts
+//   VAULT_ROOT=/vault [JUDGE_STATE=/state/judge.json] node src/cli.mjs judge [--write]   model compares close pairs of active facts; conflicts become Registry questions
 //   VAULT_ROOT=/vault [ENTITY_STATE=/state/entities.json] node src/cli.mjs entities plan|refresh [--write]|run [--write]   entity pages from facts; run asks the model to classify new names
 //   VAULT_ROOT=/vault node src/cli.mjs backlinks <note> [--limit N]   who links to a note (bare, suffix, relative, alias, frontmatter), with line and context
 //   VAULT_ROOT=/vault node src/cli.mjs blind [--limit N]   wikilinks whose target does not exist, grouped and classified
@@ -109,6 +110,10 @@ if (cmd === "read") {
     if (write) { r.refreshed = E.refreshEntities(rr, { write: true }); if (stateFile) fs.writeFileSync(stateFile, JSON.stringify(state)); }
     out({ candidates: plan.toCreate.length, ...r });
   } else { process.stderr.write("usage: cli.mjs entities plan|refresh [--write]|run [--write]\n"); process.exit(64); }
+} else if (cmd === "judge") {
+  const { runJudge } = await import("./manager/judge.mjs");
+  const ledgerFile = process.env.JUDGE_STATE ?? `${process.env.GIT_DIR ?? "/state/git"}/judge.json`, budget = Number(process.env.MANAGER_JUDGE_BUDGET ?? 20);
+  out(await runJudge({ root: fs.realpathSync(root), ledgerFile, model: process.env.MANAGER_MODEL ?? "role/cheap-worker", routerUrl: process.env.ROUTER_URL ?? "http://prefixrouter:8787", budget, write: args.includes("--write") }));
 } else if (cmd === "backlinks") {
   const { findBacklinks } = await import("./backlinks.mjs");
   const i = args.indexOf("--limit");

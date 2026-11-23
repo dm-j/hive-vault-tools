@@ -95,9 +95,24 @@ Entities are core: every name a fact is `about` should resolve to a page. The ex
   real messages the share of citations that were facts rose from 1 of 7 to 16 of 17 (ship); the review question stopped appearing as
   knowledge. The briefer now reports each rejected submission's reason (`rejections`) for diagnosis.
 
+## Nightly judge (built 2026-11-23, facts mode only)
+Code finds close pairs of ACTIVE facts (`contradictionCandidates`: same subject and close, overlapping validity, not already linked by supersession).
+A model then says `compatible`, `conflict` or `unclear` per pair, in batches of six through one tool that checks the answer is complete and that
+a non-compatible verdict has a reason. It only reports: it never edits a fact and never picks a winner. Plan:
+* **Once per pair.** The ledger (`<GIT_DIR>/judge.json`, outside the vault) keys each verdict by a hash of both facts, so a pair is asked again only
+  when either fact changes. Pairs that no longer exist are forgotten.
+* **Budget.** `MANAGER_JUDGE_BUDGET` pairs a night (default 20), newest recorded facts first; the rest wait.
+* **Findings are questions.** `Registry/Questions/judge-<key>.md` (kind question, status open, both facts linked). A question whose pair has gone
+  (a fact was superseded, invalidated or changed) is closed, never deleted.
+* **Schedule.** The daemon runs it once a day at `MANAGER_JUDGE_HOUR` (default 04), only when facts mode is on, the manager is not paused and the
+  router is up; the day is stamped only if no batch failed. `cli.mjs judge [--write]` runs it by hand (dry run without `--write`).
+* **Real-model check:** a planted contradiction (Cytopoint given versus "no allergy injections") was found with a correct reason; seven other pairs,
+  including a planted unrelated fact, were compatible; a second run made no calls.
+* **Limit:** it only sees pairs the lexical closeness test proposes, so a conflict between differently worded facts about different subjects is missed.
+
 ## Not built yet
 * Entity agent in the daemon's nightly pass (only the CLI runs it today); splitting entity pages at 200 lines beyond the by-year grouping.
-* The model judge for candidate pairs in the nightly lint, the ticket queue and budget, the citation-support verifier, findings as questions.
+* The citation-support verifier. Reconciling `move.mjs` name fixing with the older `lint.mjs`.
 * qmd hits are re-ranked by kind but not yet with `rankFacts` (status and date order inside the fact class).
 * Closeness for the held-conflict gate is lexical (no embeddings): it will miss differently worded conflicts. The nightly lint is the net.
 * Import of the existing vault's `Fact` / `remember` / `constraint` notes (Option B). Declaring `MANAGER_COMPILER` in Ansible.

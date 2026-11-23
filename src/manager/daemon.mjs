@@ -91,6 +91,22 @@ export async function main(env = process.env) {
     if (!write) log({ names: "would fix", ...r.found });
     else if (r.skipped.length === 0) { try { fs.writeFileSync(stampFile, day); } catch { /* retry next pass */ } }
   };
+  // Nightly conflict judge (facts mode only): a model compares close pairs of active facts and raises Registry questions. Once a day at
+  // JUDGE_HOUR (default 04), within MANAGER_JUDGE_BUDGET pairs (default 20). Verdicts are remembered outside the vault.
+  const judgeHour = Number(env.MANAGER_JUDGE_HOUR ?? 4), judgeBudget = Number(env.MANAGER_JUDGE_BUDGET ?? 20);
+  const judgeStamp = path.join(gitDir, "judge-last-run"), judgeLedger = path.join(gitDir, "judge.json");
+  const nightlyJudge = async () => {
+    if (!factsMode || controlState(env.MANAGER_CONTROL) !== "running") return;
+    const t = new Date(), day = t.toLocaleDateString("sv");
+    if (t.getHours() !== judgeHour) return;
+    let last = ""; try { last = fs.readFileSync(judgeStamp, "utf8").trim(); } catch { /* never run */ }
+    if (last === day || !(await routerUp(routerUrl))) return;
+    const { runJudge } = await import("./judge.mjs"), { commitAll } = await import("./git.mjs");
+    const r = await runJudge({ root: fs.realpathSync(vaultRoot), ledgerFile: judgeLedger, model, routerUrl, budget: judgeBudget });
+    const c = commitAll(vaultRoot, gitDir, `judge: ${r.judged} pair(s), ${r.conflicts} conflict(s), ${r.unclear} unclear`);
+    log({ judge: "done", pairs: r.pairs, judged: r.judged, conflicts: r.conflicts, unclear: r.unclear, deferred: r.deferred, closed: r.closed.length, rejected: r.rejected ?? 0, commit: c });
+    if (!r.rejected) { try { fs.writeFileSync(judgeStamp, day); } catch { /* retry next pass */ } }
+  };
   const step = makeStepper({
     control: env.MANAGER_CONTROL, log, status,
     maintFn: (write) => { if (Date.now() - lastMaint < maintEveryMs) return null; lastMaint = Date.now(); nightly(write); return maintain({ vaultRoot, gitDir, write, mode: env.MANAGER_RECONCILE ?? "full", log }); },
@@ -104,6 +120,7 @@ export async function main(env = process.env) {
   while (!stopping) {
     let state = "error";
     try { state = await step(); } catch (e) { log({ stepError: String(e.message).slice(0, 160) }); }
+    try { await nightlyJudge(); } catch (e) { log({ judgeError: String(e.message).slice(0, 160) }); }
     fs.writeFileSync(heartbeat, JSON.stringify({ t: Date.now(), state, conflicts: status.conflicts }));   // freshness = health
     await new Promise((r) => setTimeout(r, intervalMs));
   }
