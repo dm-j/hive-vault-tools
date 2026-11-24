@@ -82,3 +82,57 @@ test("noise blocks (emoji only) are never shown to the model, and a day of only 
   const none = await runDigest({ root, day: days[1], open: async () => { throw new Error("must not call"); } });
   assert.equal(none.empty, true);
 });
+
+import { digestDay, DEFAULT_VARIANT } from "../src/digest.mjs";
+
+test("digestDay is append-only: writes once, appends late arrivals with continuing ids, refuses to touch a changed history, stubs a noise-only day", async () => {
+  assert.equal(DEFAULT_VARIANT, "memory");
+  const { root, map, w } = mk();
+  const f = w("2026-08-29", "a", "c.md", body(1));
+  const day = () => writerDays(root, ["a"]).days[0], rel = digestRel(map, "2026-08-29", "a"), abs = path.join(root, rel);
+  const open = (items) => async ({ factory }) => { const tools = {}; factory({ registerTool: (t) => (tools[t.name] = t) }); return { session: { prompt: async (m) => { await tools.submit_digest.execute("i", { sections: [{ title: "Events", items: items(m) }] }); } }, dispose() {} }; };
+  const one = (text, ref) => () => [{ text, refs: [ref] }];
+  const r1 = await digestDay({ root, day: day(), open: open(one("David has a class at 8am.", 1)) });
+  assert.equal(r1.status, "written"); assert.equal(fs.readFileSync(abs, "utf8").match(/ \^(\d{3})$/gm).join(","), " ^001");
+  assert.match(fs.readFileSync(abs, "utf8"), /^blocks: 2$/m); assert.match(fs.readFileSync(abs, "utf8"), /^blocks_hash: [0-9a-f]{16}$/m);
+  assert.equal((await digestDay({ root, day: day(), open: open(() => { throw new Error("must not call"); }) })).status, "unchanged");
+  // late arrival: two more blocks arrive; only they are shown to the model, ids continue
+  fs.appendFileSync(f, T("David", "2026-08-29T09:00:00-05:00", "Haircut at 11:15.", "d-late") + T("Lumen", "2026-08-29T09:01:00-05:00", "Reminder set.", "l-late"));
+  const seen = [];
+  const r2 = await digestDay({ root, day: day(), open: open((m) => { seen.push(m); return [{ text: "David has a haircut at 11:15.", refs: [3] }]; }) });
+  assert.equal(r2.status, "appended"); assert.doesNotMatch(seen[0], /Pound class/); assert.match(seen[0], /#3 David/);
+  const t2 = fs.readFileSync(abs, "utf8");
+  assert.match(t2, /## Late arrivals \(.*blocks 3 to 4\)/); assert.match(t2, /### Events/); assert.match(t2, /haircut at 11:15\. \[\[.*#\^d-late\]\] \^002$/m);
+  assert.match(t2, /^blocks: 4$/m); assert.ok(t2.includes("David has a class at 8am."), "earlier text is never rewritten");
+  // history edited: nothing is written
+  fs.writeFileSync(f, fs.readFileSync(f, "utf8").replace("Pound class at 8am.", "Pound class at 9am."));
+  const before = fs.readFileSync(abs, "utf8");
+  assert.equal((await digestDay({ root, day: day(), open: open(() => { throw new Error("must not call"); }) })).status, "changed-history");
+  assert.equal(fs.readFileSync(abs, "utf8"), before);
+  // a day of only noise still gets its stub (one digest per transcript day), with no model call
+  w("2026-08-30", "a", "c.md", "---\n---\n" + T("Lumen", "2026-08-30T00:06:00-05:00", "👍", "n-9"));
+  const d2 = writerDays(root, ["a"]).days.find((d) => d.date === "2026-08-30");
+  assert.equal((await digestDay({ root, day: d2, open: open(() => { throw new Error("must not call"); }) })).status, "written");
+  assert.match(fs.readFileSync(path.join(root, digestRel(map, "2026-08-30", "a")), "utf8"), /Nothing worth keeping\./);
+});
+
+import { runNightly } from "../src/digest.mjs";
+
+test("runNightly: only this host's writers, oldest and newest due day, ledger remembers, changed history becomes one question", async () => {
+  const { root, map, w } = mk();
+  for (const d of ["2026-08-27", "2026-08-28", "2026-08-29"]) w(d, "mine", "c.md", body(d));
+  w("2026-08-28", "theirs", "c.md", body("x"));
+  const calls = [], open = async ({ factory }) => { const tools = {}; factory({ registerTool: (t) => (tools[t.name] = t) }); return { session: { prompt: async (m) => { calls.push(m); await tools.submit_digest.execute("i", { sections: [{ title: "Events", items: [{ text: "David has a class.", refs: [1] }] }] }); } }, dispose() {} }; };
+  const ledger = {};
+  const r = await runNightly({ root, writers: ["mine"], ledger, today: "2026-08-30", open });
+  assert.equal(r.written, 2); assert.equal(r.foreign, 1); assert.equal(calls.length, 2);                       // oldest (27th) and newest (29th); 28th waits
+  assert.ok(fs.existsSync(path.join(root, digestRel(map, "2026-08-27", "mine")))); assert.equal(fs.existsSync(path.join(root, digestRel(map, "2026-08-28", "theirs"))), false);
+  assert.equal(Object.keys(ledger).length, 2);
+  const r2 = await runNightly({ root, writers: ["mine"], ledger, today: "2026-08-30", open }); assert.equal(r2.written, 1);   // the 28th drains next night
+  assert.equal((await runNightly({ root, writers: ["mine"], ledger, today: "2026-08-30", open })).written, 0);
+  // an edit to digested history: one open question, nothing rewritten, no repeat on the next night
+  const f = path.join(root, map.transcripts, "2026/08/27/mine/c.md"); fs.writeFileSync(f, fs.readFileSync(f, "utf8").replace("Pound class at 8am.", "Pound class at 9am."));
+  const r3 = await runNightly({ root, writers: ["mine"], ledger, today: "2026-08-30", open }); assert.equal(r3.changed, 1);
+  const q = path.join(root, map.registry, "Questions/digest-2026-08-27-mine.md"); assert.match(fs.readFileSync(q, "utf8"), /status: open/);
+  await runNightly({ root, writers: ["mine"], ledger, today: "2026-08-30", open }); assert.equal(fs.readdirSync(path.dirname(q)).length, 1);
+});

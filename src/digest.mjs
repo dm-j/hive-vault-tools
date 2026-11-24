@@ -7,6 +7,7 @@ import crypto from "node:crypto";
 import { Type } from "typebox";
 import { openSession as realOpen } from "./pi.mjs";
 import { currentMap } from "./vault-map.mjs";
+import { renderFrontmatter } from "./manager/fm.mjs";
 
 const here = path.dirname(new URL(import.meta.url).pathname);
 const sha = (s) => crypto.createHash("sha256").update(s).digest("hex");
@@ -14,6 +15,7 @@ const text = (t) => ({ content: [{ type: "text", text: t }], details: {} });
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const wordCount = (s) => String(s).replace(/\[\[[^\]]*\]\]/g, " ").split(/\s+/).filter(Boolean).length;
 
+export const DEFAULT_VARIANT = "memory";            // adopted 2026-11-24 (retrieval test: 12/12 with item-level citations)
 export const VARIANTS_DIR = path.join(here, "../prompts/digest");
 export const listVariants = () => fs.readdirSync(VARIANTS_DIR).filter((f) => f.endsWith(".md") && !f.startsWith("_")).map((f) => f.slice(0, -3)).sort();
 
@@ -135,16 +137,17 @@ export function mergeSections(parts) {
   return [...by.values()];
 }
 
+export const blocksHash = (blocks, n) => sha(blocks.slice(0, n).map((b) => b.id + "\0" + b.body).join("\n")).slice(0, 16);
 const link = (b) => `[[${b.file}#^${b.id}]]`;
-export function renderDigest(sections, blocks, meta) {
+export function renderDigest(sections, blocks, meta, { seqStart = 1, heading = 2 } = {}) {
   const byN = new Map(blocks.map((b) => [b.n, b]));
   const cited = new Set(sections.flatMap((s) => s.items.flatMap((i) => i.refs)));
   const fm = ["---", "kind: digest", "level: day", `date: ${meta.date}`, `writer: ${meta.writer}`, `variant: ${meta.variant}`, `model: ${JSON.stringify(meta.model ?? "")}`,
-    `generated: ${meta.generated}`, `input: ${meta.input}`, `blocks: ${blocks.length}`, `noise_blocks: ${meta.noise ?? 0}`, "sources:", ...[...new Set(blocks.map((b) => b.file))].map((f) => `  - "[[${f}]]"`), "---", ""];
+    `generated: ${meta.generated}`, `input: ${meta.input}`, `blocks: ${blocks.length}`, `blocks_hash: ${blocksHash(blocks, blocks.length)}`, `noise_blocks: ${meta.noise ?? 0}`, "sources:", ...[...new Set(blocks.map((b) => b.file))].map((f) => `  - "[[${f}]]"`), "---", ""];
   const body = [`# Digest ${meta.date} ${meta.writer}`, ""];
-  let seq = 0;                                          // every item gets a block id (^001, ^002, ...: the original digester form) so a digest line can itself be cited
+  let seq = seqStart - 1;                                          // every item gets a block id (^001, ^002, ...: the original digester form) so a digest line can itself be cited
   for (const s of sections) {
-    body.push(`## ${s.title}`, "");
+    body.push(`${"#".repeat(heading)} ${s.title}`, "");
     for (const it of s.items) body.push(`- ${it.text.trim().replace(/\s+/g, " ")} ${[...new Set(it.refs)].sort((a, b) => a - b).map((n) => link(byN.get(n))).join(" ")} ^${String(++seq).padStart(3, "0")}`);
     body.push("");
   }
@@ -163,10 +166,10 @@ export function loadPrompt(variant) {
 }
 
 /** Digest one writer-day. Returns { ok, markdown?, stats?, calls, rejections }. Writes nothing. */
-export async function runDigest({ root, day, variant = "actionable", model, routerUrl, map = currentMap(), open = realOpen, maxChars, now = new Date() }) {
+export async function runDigest({ root, day, variant = DEFAULT_VARIANT, model, routerUrl, map = currentMap(), open = realOpen, maxChars = 150000, after = 0, now = new Date() }) {
   const blocks = loadBlocks(root, day.files), system = loadPrompt(variant), res = { ok: false, calls: 0, rejections: [] };
   if (!blocks.length) return { ...res, ok: true, empty: true, markdown: null, stats: { blocks: 0 } };
-  const talk = blocks.filter((b) => !b.noise), noise = blocks.length - talk.length, parts = [], chunks = chunkBlocks(talk, maxChars);
+  const talk = blocks.filter((b) => !b.noise && b.n > after), noise = blocks.filter((b) => b.noise && b.n > after).length, parts = [], chunks = chunkBlocks(talk, maxChars);
   if (!talk.length) return { ...res, ok: true, empty: true, markdown: null, stats: { blocks: blocks.length, noise } };
   for (const [ci, chunk] of chunks.entries()) {
     let accepted = null, submits = 0;
@@ -193,6 +196,69 @@ export async function runDigest({ root, day, variant = "actionable", model, rout
     parts.push(accepted);
   }
   const meta = { noise, date: day.date, writer: day.writer, variant, model, generated: now.toISOString().replace(/\.\d+Z$/, "Z"), input: inputHash(root, day.files) };
-  const r = renderDigest(mergeSections(parts), blocks, meta);
-  return { ...res, ok: true, ...r, meta, chunks: chunks.length };
+  const sections = mergeSections(parts), r = renderDigest(sections, blocks, meta);
+  return { ...res, ok: true, ...r, sections, meta, chunks: chunks.length };
+}
+
+// ---- writing: append-only ------------------------------------------------------------------------------------------------
+
+const fmGet = (text, k) => new RegExp(`^${k}:\\s*(.*)$`, "m").exec(text)?.[1]?.trim();
+const stamp = (d) => d.toISOString().replace(/\.\d+Z$/, "Z");
+
+/**
+ * Digest one writer-day into the vault, append-only. New day: write the file. Later run (late arrivals): if the blocks already digested are
+ * unchanged, digest only the new ones and append them under a marked section, continuing the ^NNN ids (ids are citation targets and are
+ * never renumbered). If the already-digested blocks changed, write nothing and say so ({status: "changed-history"}).
+ * Returns { status, rel, ... }: written | appended | unchanged | changed-history | failed. An all-noise day still gets a stub (one digest per transcript day).
+ */
+export async function digestDay({ root, day, variant = DEFAULT_VARIANT, model, routerUrl, map = currentMap(), open = realOpen, now = new Date(), maxChars }) {
+  const rel = digestRel(map, day.date, day.writer), abs = path.join(root, rel), blocks = loadBlocks(root, day.files), input = inputHash(root, day.files);
+  const base = { rel, input, variant, blocks: blocks.length };
+  if (!fs.existsSync(abs)) {
+    const r = await runDigest({ root, day, variant, model, routerUrl, map, open, now, maxChars });
+    if (!r.ok) return { ...base, status: "failed", error: r.error, rejections: r.rejections };
+    const md = r.markdown ?? renderDigest([], blocks, { date: day.date, writer: day.writer, variant, model, generated: stamp(now), input, noise: r.stats?.noise ?? 0 }).markdown;
+    fs.mkdirSync(path.dirname(abs), { recursive: true }); fs.writeFileSync(abs, md);
+    return { ...base, status: "written", items: r.stats?.items ?? 0, calls: r.calls };
+  }
+  const old = fs.readFileSync(abs, "utf8"), n = Number(fmGet(old, "blocks") ?? 0), h = fmGet(old, "blocks_hash");
+  if (blocks.length < n || blocksHash(blocks, n) !== h) return { ...base, status: "changed-history", digested: n };
+  if (blocks.length === n) return { ...base, status: "unchanged" };
+  const r = await runDigest({ root, day, variant, model, routerUrl, map, open, now, maxChars, after: n });
+  if (!r.ok) return { ...base, status: "failed", error: r.error, rejections: r.rejections };
+  const lastSeq = Math.max(0, ...[...old.matchAll(/ \^(\d{3})\s*$/gm)].map((m) => Number(m[1])));
+  let add = "";
+  if (r.markdown) {
+    const fresh = renderDigest(r.sections, blocks, { date: day.date, writer: day.writer, variant, model, generated: stamp(now), input, noise: r.stats.noise }, { seqStart: lastSeq + 1, heading: 3 });
+    add = `\n## Late arrivals (${stamp(now)}, blocks ${n + 1} to ${blocks.length})\n\n` + fresh.markdown.split(/\n(?=### )/).slice(1).join("\n");
+  } else add = `\n## Late arrivals (${stamp(now)}, blocks ${n + 1} to ${blocks.length})\n\nNothing worth keeping.\n`;
+  let next = old.replace(/^blocks:.*$/m, `blocks: ${blocks.length}`).replace(/^blocks_hash:.*$/m, `blocks_hash: ${blocksHash(blocks, blocks.length)}`).replace(/^input:.*$/m, `input: ${input}`);
+  next = next.replace(/\n*$/, "\n") + add;
+  fs.writeFileSync(abs, next);
+  return { ...base, status: "appended", items: r.stats?.items ?? 0, calls: r.calls };
+}
+
+/**
+ * One night's pass for this host's writers: the oldest and newest undigested day per writer (dueDays), each through digestDay. Updates `ledger`
+ * in place. A transcript whose digested history changed becomes an open Registry question (once) and is never touched. Returns counts.
+ */
+export async function runNightly({ root, writers, ledger, today, variant = DEFAULT_VARIANT, model, routerUrl, map = currentMap(), open = realOpen, now = new Date() }) {
+  const { days, foreign } = writerDays(root, writers, { map }), out = { written: 0, appended: 0, unchanged: 0, changed: 0, failed: 0, foreign: foreign.length };
+  for (const day of dueDays(root, days, ledger, { today })) {
+    const r = await digestDay({ root, day, variant, model, routerUrl, map, open, now });
+    if (r.status === "failed") { out.failed++; continue; }
+    if (r.status === "changed-history") {
+      out.changed++;
+      const q = path.join(root, map.registry, "Questions", `digest-${day.date}-${day.writer}.md`);
+      if (!fs.existsSync(q)) {
+        fs.mkdirSync(path.dirname(q), { recursive: true });
+        fs.writeFileSync(q, renderFrontmatter({ id: `q-digest-${day.date}-${day.writer}`, kind: "question", status: "open", created: stamp(now), source: "digest" })
+          + `# Transcript changed after it was digested\n\nThe transcript for ${day.date} (${day.writer}) no longer matches what its digest was built from, so nothing was changed. Digests are append-only; decide whether to regenerate this one by hand.\n`);
+      }
+      continue;
+    }
+    ledger[`${day.date}|${day.writer}`] = { input: r.input, variant: r.variant, at: stamp(now) };
+    out[r.status]++;
+  }
+  return out;
 }

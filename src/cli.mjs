@@ -45,7 +45,7 @@ if (cmd === "read") {
     if (!writers.includes(writer)) { process.stderr.write(`${writer} is not one of this host's writers (${writers.join(", ")})\n`); process.exit(64); }
     const day = days.find((d) => d.writer === writer && d.date === date);
     if (!day) { process.stderr.write(`no transcript for ${writer} on ${date}\n`); process.exit(66); }
-    const variants = sub === "run" ? [opt("--variant") ?? "actionable"] : (opt("--variants") ?? D.listVariants().join(",")).split(",");
+    const variants = sub === "run" ? [opt("--variant") ?? D.DEFAULT_VARIANT] : (opt("--variants") ?? D.listVariants().join(",")).split(",");
     const to = opt("--out"), results = [];
     if (sub === "compare" && to) fs.mkdirSync(to, { recursive: true });
     for (const variant of variants) {

@@ -5,12 +5,13 @@
   asserts both agree. A writer folder in the transcripts tree that is not on the list arrived by sync from another host and is never read. Each host therefore writes only
   files named for its own writers, two hosts can never produce the same digest, and a partitioned host rejoins without conflicts. (Built: `writerDays`, `DIGEST_WRITERS`.)
 * **Schedule:** a few minutes after local midnight (the agent's zone, as the sidecar's day folders), replacing the 04:07 slot below: the day is final once midnight has passed.
-  Per writer the oldest and the newest undigested day, as decided. Not wired into the daemon yet; today `cli.mjs digest due|run|compare` only.
+  Per writer the oldest and the newest undigested day, as decided. Wired into the manager daemon (`MANAGER_DIGEST_WRITERS`, `MANAGER_DIGEST_ZONE`, `MANAGER_DIGEST_AFTER_MIN` default 7 plus a 0 to 5 minute jitter per day, `MANAGER_DIGEST_VARIANT` default `memory`): once per local day, or at start-up if missed; dormant unless writers are declared. `cli.mjs digest due|run|compare` runs by hand.
 * **The model cites block NUMBERS; code writes the wikilinks** (`[[transcript#^block-id]]`), so a citation can never be invented. Emoji-only blocks are dropped before the model sees them
   (acknowledgement loops). A day of only noise needs no model call.
 * **Every digest line carries an id `^001`, `^002`, ... (the original digester's form)**, so a weekly digest can cite one claim of a daily one (`[[digest#^007]]`). Ids are targets of
-  citations, so they are never renumbered: a later run for the same day (late arrivals) must append under a marked section and continue the numbering. (Today a re-run replaces the file; the
-  append-only rule is to be built with the ledger before digests are scheduled.)
+  citations, so they are never renumbered: a later run for the same day (late arrivals) must append under a marked section and continue the numbering. Built: `digestDay` appends late arrivals under a marked section; if the digested part of a transcript changed it writes nothing and opens a Registry question.
+* **Adopted variant: `memory`** (2026-11-24; retrieval test 12 of 12, every answer citing one digest line, against 10 of 12 for `minutes` and `eventlog`).
+* **Prompts and conventions belong to the system, not to an agent instance** (operator, 2026-11-24): `prompts/` and `templates/` ship inside the pinned build, so a new tenant gets them from the release, never from a vault; `verify` asserts the deployed build holds them.
 * **Prompt variants** live in `prompts/digest/` (`chronicle`, `topics`, `actionable`, `minutes`, `eventlog` = the old digester's labelled log); compare them with `digest compare`.
   One call per day (chunk size raised via `--chunk`) gave shorter and better digests than 36k-character chunks.
 
