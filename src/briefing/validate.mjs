@@ -118,3 +118,49 @@ export function renderBriefing(d) {
   if (d.see_also?.length) out.push(`See also: ${d.see_also.join(", ")}`);
   return out.join("\n\n");
 }
+
+// ---- answers (ask) ----------------------------------------------------------------------------------------------------------
+// Same discipline as a briefing (every sentence one tag and a resolving citation; no commentary), but the shape follows `detail`.
+export const ASK_DETAIL = Object.freeze({
+  bullets: { paragraph: 0, bullets: 8, bulletWords: 30 },
+  medium: { paragraph: 100, bullets: 5, bulletWords: 35 },
+  high: { paragraph: 220, bullets: 12, bulletWords: 45 },
+});
+export const NOT_FOUND_MAX_WORDS = 60;
+
+export function validateAnswer(draft, { vault, detail = "medium", map = currentMap() }) {
+  const D = ASK_DETAIL[detail];
+  if (!D) return { ok: false, errors: [`detail must be ${Object.keys(ASK_DETAIL).join(", ")}`] };
+  const { answer, bullets, not_found: nf } = draft ?? {};
+  const errors = [];
+  if (nf !== undefined) {
+    if (answer || (bullets && bullets.length)) errors.push("not_found cannot be combined with an answer or bullets");
+    else if (typeof nf !== "string" || !nf.trim()) errors.push("not_found: empty");
+    else if (wc(nf) > NOT_FOUND_MAX_WORDS) errors.push(`not_found: ${wc(nf)} words, limit ${NOT_FOUND_MAX_WORDS}`);
+    return { ok: errors.length === 0, errors };
+  }
+  if (!answer && !(bullets && bullets.length)) return { ok: false, errors: ["give an answer and/or bullets, or not_found when the vault has nothing"] };
+  const run = (label, text, maxWords, single) => {
+    const v = validateBriefing({ primary: { paragraph: text } }, { vault, context: "", format: { primaryWords: maxWords, noveltyOverlap: 2 }, map });
+    for (const e of v.errors) errors.push(e.replace(/^primary paragraph/, label));
+    if (single && typeof text === "string" && sentences(text).length > 1) errors.push(`${label}: a bullet is one curt sentence; split it or cut it`);
+  };
+  if (answer !== undefined) {
+    if (!D.paragraph) errors.push(`detail "${detail}" takes bullets only; no paragraph`);
+    else run("answer", answer, D.paragraph, false);
+  }
+  if (bullets !== undefined) {
+    if (!Array.isArray(bullets) || !bullets.length) errors.push("bullets: empty (omit it instead)");
+    else if (bullets.length > D.bullets) errors.push(`bullets: ${bullets.length}, limit ${D.bullets} at detail "${detail}"`);
+    else bullets.forEach((b, i) => run(`bullet ${i + 1}`, b, D.bulletWords, true));
+  }
+  return { ok: errors.length === 0, errors };
+}
+
+export function renderAnswer(d) {
+  if (d.not_found) return d.not_found.trim();
+  const out = [];
+  if (d.answer) out.push(d.answer.trim());
+  if (d.bullets?.length) out.push(d.bullets.map((b) => `- ${b.trim()}`).join("\n"));
+  return out.join("\n\n");
+}

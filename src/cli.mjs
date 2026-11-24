@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Usage:
 //   VAULT_ROOT=/vault node src/cli.mjs brief  < request.json   (request: {turns, briefings, hint})
+//   VAULT_ROOT=/vault node src/cli.mjs ask "question" [--ask-as "David's wife"] [--detail bullets|medium|high]   cited answer from the vault (perspective only; never limits what is searched)
 //   VAULT_ROOT=/vault node src/cli.mjs read '[[Note#^block]]'
 //   VAULT_ROOT=/vault node src/cli.mjs search "words"
 //   VAULT_ROOT=/vault INSTANCE=<writer-id> node src/cli.mjs append  < message.json   (transcript producer; no model)
@@ -27,6 +28,13 @@ if (cmd === "read") {
   out(new Vault(root).readLink(args[0] ?? ""));
 } else if (cmd === "search") {
   out(new Vault(root).search(args.join(" ")));
+} else if (cmd === "ask") {
+  const { runAsk } = await import("./briefing/brief.mjs");
+  const opt = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : undefined; };
+  const question = args.filter((a, i) => !a.startsWith("--") && !String(args[i - 1] ?? "").startsWith("--")).join(" ");
+  if (!question) { process.stderr.write("usage: cli.mjs ask \"question\" [--ask-as NAME] [--detail bullets|medium|high]\n"); process.exit(64); }
+  const r = await runAsk({ question, ask_as: opt("--ask-as"), detail: opt("--detail") ?? "medium" }, { vaultRoot: root });
+  out(r); process.exit(r.ok ? 0 : 2);
 } else if (cmd === "brief") {
   const { runBriefing } = await import("./briefing/brief.mjs");
   const request = JSON.parse(fs.readFileSync(0, "utf8"));

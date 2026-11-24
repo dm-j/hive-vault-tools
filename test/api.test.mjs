@@ -87,3 +87,19 @@ test("logs carry counts and timings only, never the conversation, queries or lin
   assert.doesNotMatch(JSON.stringify(s.logs), /secret conversation|private briefing|confidential query|Dr Sarah Chen|Dr Chen/);
   assert.ok(s.logs.some((l) => l.route === "brief" && l.ok === true));
 });
+
+test("ask: validates input, passes question, asker and detail through, logs no content, 404 when not configured", async (t) => {
+  const seen = [];
+  const s = await start({ opts: { ask: async (r) => { seen.push(r); return { ok: true, found: true, detail: r.detail, markdown: "A. (CERTAIN) [[X]]", toolCalls: 2, submits: 1 }; } } });
+  t.after(s.close);
+  const r = await call(s.sock, "POST", "/v1/ask", { question: "When is my birthday?", ask_as: "David's wife" });
+  assert.equal(r.status, 200); assert.deepEqual(seen[0], { question: "When is my birthday?", ask_as: "David's wife", detail: "medium" });
+  assert.equal((await call(s.sock, "POST", "/v1/ask", { question: "q", detail: "high" })).status, 200);
+  assert.equal((await call(s.sock, "POST", "/v1/ask", {})).status, 400);
+  assert.equal((await call(s.sock, "POST", "/v1/ask", { question: "q", detail: "huge" })).status, 400);
+  assert.equal((await call(s.sock, "POST", "/v1/ask", { question: "q", ask_as: "a\nb" })).status, 400);
+  assert.equal(JSON.stringify(s.logs).includes("birthday"), false); assert.equal(JSON.stringify(s.logs).includes("wife"), false);
+  assert.equal((await call(s.sock, "GET", "/health")).json.asks, 2);
+  const s2 = await start(); t.after(s2.close);
+  assert.equal((await call(s2.sock, "POST", "/v1/ask", { question: "q" })).status, 404);
+});

@@ -226,3 +226,17 @@ name changes; it is the Pi counterpart of a "block `mv` and point at the tool" h
   fix; hyphen versus em dash included), `entity` (a bare name: a candidate for a new entity page), `path`, `attachment`.
 * Not yet wired: a Pi tool for the compile agent (moves apply at once, not in the staged overlay, so it needs a decision), the `.canvas` files
   (links inside them are not rewritten), and the Ansible declaration of `MANAGER_NAMES_HOUR`.
+
+## Ask (built 2026-11-23): a cited answer to one question
+`POST /v1/ask {question, ask_as?, detail?}` on the seeker socket; `cli.mjs ask "question" [--ask-as NAME] [--detail bullets|medium|high]`. Same engine and tools as the briefer
+(`search_vault`, `facts_about`, `read_wiki_path`, `backlinks`), a different prompt (`prompts/asker.md`) and validator (`validateAnswer`).
+* **`ask_as` is a perspective, never a permission.** Free text: a name, an agent, or a relationship ("David's wife"). It decides how "my", "I" and "me" are read;
+  it never narrows what is searched (the operator's decision: an agent may deliberately ask from someone else's view). One line, 200 characters at most.
+* **`detail`** is enforced by code: `bullets` (up to 8 cited bullets, no paragraph), `medium` (a paragraph of up to 100 words plus up to 5 bullets), `high` (220 words, 12 bullets,
+  with history, superseded facts and conflicts side by side).
+* **Every sentence** carries one confidence tag and a resolving citation; neutral third person; a conflict is reported, never settled. `not_found` stands alone and says what was searched.
+* **Logs** carry the route, outcome and counts, never the question or the asker.
+* **Transcripts are still excluded** from search and citation (as for briefs). Opening them is a separate, staged change (index load).
+* **Real-model check (cheap-worker):** "my birthday" as David gave 3 March; the same question as "David's wife" resolved the relationship from a fact and gave her birthday; a vet question at `bullets` cited
+  facts and surfaced a date conflict as UNCERTAIN; an unanswerable question returned `not_found` with what was searched. Known weakness: the cheap model tends to pad simple lookups with tangential bullets;
+  the prompt now says not to, which fixed the test cases, and it is not enforceable by code.

@@ -103,3 +103,29 @@ test("bullets are single sentences; narrating the lookup is rejected", () => {
   const nar = validateBriefing({ primary: { paragraph: ok("The vault's page on Chen holds the details. [[Chen#^a1]]") } }, { vault: v }).errors.join("\n");
   assert.match(nar, /narrates the lookup/);
 });
+
+import { validateAnswer, renderAnswer } from "../src/briefing/validate.mjs";
+
+test("answers: shape follows detail; every claim tagged and cited; a not_found stands alone", () => {
+  const v = vault();
+  const good = ok("The scan is booked. [[Chen#^a1]]").replace("booked. [[", "booked. [[");
+  const line = "The scan is booked. (CERTAIN) [[Chen#^a1]]";
+  assert.equal(validateAnswer({ bullets: [line] }, { vault: v, detail: "bullets" }).ok, true);
+  assert.match(validateAnswer({ answer: line }, { vault: v, detail: "bullets" }).errors[0], /bullets only/);
+  assert.equal(validateAnswer({ answer: line, bullets: ["Other fact. (CERTAIN) [[Other#^o1]]"] }, { vault: v, detail: "medium" }).ok, true);
+  assert.equal(validateAnswer({ answer: line }, { vault: v, detail: "high" }).ok, true);
+  const bad = validateAnswer({ bullets: ["The scan is booked. [[Chen#^a1]]", "Uncited fact. (CERTAIN)", "Two things. (CERTAIN) [[Chen]] Another. (CERTAIN) [[Chen]]"] }, { vault: v, detail: "medium" });
+  assert.equal(bad.ok, false);
+  assert.ok(bad.errors.some((e) => /^bullet 1: each sentence needs exactly one confidence tag/.test(e)));
+  assert.ok(bad.errors.some((e) => /^bullet 2: no wikilink/.test(e)));
+  assert.ok(bad.errors.some((e) => /^bullet 3: a bullet is one curt sentence/.test(e)));
+  assert.match(validateAnswer({ bullets: Array(6).fill(line) }, { vault: v, detail: "medium" }).errors[0], /limit 5/);
+  assert.equal(validateAnswer({ answer: "You should book it. (CERTAIN) [[Chen#^a1]]" }, { vault: v, detail: "medium" }).ok, false);   // neutral voice
+  assert.equal(validateAnswer({ answer: "Cited a transcript. (CERTAIN) [[Journal/Transcripts/2026/11/10/w#^evt-1]]" }, { vault: v, detail: "medium" }).ok, false);
+  assert.equal(validateAnswer({ not_found: "Searched for the birthday; nothing answers it." }, { vault: v }).ok, true);
+  assert.equal(validateAnswer({ not_found: "none", answer: line }, { vault: v }).ok, false);
+  assert.equal(validateAnswer({}, { vault: v }).ok, false);
+  assert.equal(validateAnswer({ answer: line }, { vault: v, detail: "huge" }).ok, false);
+  assert.equal(renderAnswer({ answer: "A. (CERTAIN) [[X]]", bullets: ["B. (CERTAIN) [[X]]"] }), "A. (CERTAIN) [[X]]\n\n- B. (CERTAIN) [[X]]");
+  assert.equal(renderAnswer({ not_found: "Nothing." }), "Nothing.");
+});

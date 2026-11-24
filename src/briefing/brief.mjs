@@ -9,16 +9,16 @@ import { Type } from "typebox";
 import { Vault } from "../vault.mjs";
 import { currentMap, prefixOf } from "../vault-map.mjs";
 import { QmdSearch } from "../search/qmd.mjs";
-import { validateBriefing, renderBriefing } from "./validate.mjs";
+import { validateBriefing, renderBriefing, validateAnswer, renderAnswer, ASK_DETAIL } from "./validate.mjs";
 import { createInferenceTap } from "./debug-tap.mjs";
 
 const text = (t) => ({ content: [{ type: "text", text: t }], details: {} });
 const here = path.dirname(new URL(import.meta.url).pathname);
 
-export function seekerTools({ vault, searcher, context, format, state, maxToolCalls, maxSubmits }) {
+export function seekerTools({ vault, searcher, context, format, state, maxToolCalls, maxSubmits, ask = null }) {
   return (pi) => {
     const guardBudget = () => {
-      if (++state.toolCalls > maxToolCalls) throw new Error("tool-call budget exhausted: call submit_briefing now with what you have");
+      if (++state.toolCalls > maxToolCalls) throw new Error(`tool-call budget exhausted: call ${ask ? "submit_answer" : "submit_briefing"} now with what you have`);
     };
     pi.registerTool({
       name: "search_vault",
@@ -77,7 +77,24 @@ export function seekerTools({ vault, searcher, context, format, state, maxToolCa
         return text(r.backlinks.length ? r.backlinks.join("\n") : "(none)");
       },
     });
-    pi.registerTool({
+    if (ask) pi.registerTool({
+      name: "submit_answer",
+      label: "Submit answer",
+      description: "Submit the finished answer. It is checked mechanically (citations must resolve, every sentence tagged and cited, length limits for the requested detail). If rejected, you get the errors: fix them and submit again. Use not_found only when the vault holds nothing that answers the question.",
+      parameters: Type.Object({
+        answer: Type.Optional(Type.String({ description: "one paragraph (not allowed at detail bullets)" })),
+        bullets: Type.Optional(Type.Array(Type.String())),
+        not_found: Type.Optional(Type.String({ description: "one or two sentences: what was searched and that nothing answers it" })),
+      }),
+      async execute(_id, p) {
+        if (++state.submits > maxSubmits) throw new Error("too many rejected submissions");
+        const v = validateAnswer(p, { vault, detail: ask.detail });
+        if (!v.ok) throw new Error("REJECTED:\n- " + v.errors.join("\n- "));
+        state.accepted = p;
+        return text("Accepted. You are done; reply with one word.");
+      },
+    });
+    else pi.registerTool({
       name: "submit_briefing",
       label: "Submit briefing",
       description: "Submit the finished briefing. It is checked mechanically (citations must resolve, every sentence cited, length limits, novelty). If rejected, you get the errors: fix them and submit again. Omit all sections if the vault has nothing new.",
@@ -108,8 +125,22 @@ export function buildUserMessage({ turns, briefings, hint }) {
   ].join("\n");
 }
 
+export function buildAskMessage({ question, ask_as: askAs, detail }) {
+  return [
+    askAs ? `<asker>\n${askAs}\n</asker>\n` : "<asker>\n(not stated: take the question at face value)\n</asker>\n",
+    `<question>\n${question}\n</question>\n`,
+    `Detail: ${detail}.`,
+    "Answer from the vault as specified. Every claim cited.",
+  ].join("\n");
+}
+
+/** Answer one question from the whole searchable vault (same engine and tools as the briefer; different prompt, shape and validator). */
+export const runAsk = (request, opts = {}) => runBriefing({ ...request, detail: request.detail ?? "medium" }, { ...opts, ask: true });
+
 export async function runBriefing(request, opts = {}) {
   const started = Date.now();
+  const ask = opts.ask ? { detail: request.detail } : null;
+  if (ask && !ASK_DETAIL[ask.detail]) throw new Error(`detail must be ${Object.keys(ASK_DETAIL).join(", ")}`);
   const vault = opts.vault ?? new Vault(opts.vaultRoot ?? process.env.VAULT_ROOT ?? "/vault");
   const modelId = opts.model ?? process.env.BRIEFER_MODEL ?? "role/cheap-worker";
   const routerUrl = opts.routerUrl ?? process.env.ROUTER_URL ?? "http://prefixrouter:8787";
@@ -122,19 +153,20 @@ export async function runBriefing(request, opts = {}) {
   const searcher = opts.searcher ? opts.searcher : qmdUrl
     ? new QmdSearch({ url: qmdUrl, vault, collections: (process.env.QMD_COLLECTIONS ?? "vault").split(",") })
     : { stats: { qmd: 0, fallback: 0 }, async search(q, o) { this.stats.fallback++; return vault.search(q, { ...o, exclude: [prefixOf(currentMap(), "transcripts")] }).map((x) => ({ ...x, via: "scan" })); } };
-  const context = `${Array.isArray(request.turns) ? request.turns.map((x) => x.text).join("\n") : request.turns ?? ""}\n${request.briefings ?? ""}`;
+  const context = ask ? "" : `${Array.isArray(request.turns) ? request.turns.map((x) => x.text).join("\n") : request.turns ?? ""}\n${request.briefings ?? ""}`;
 
   const modelRuntime = await ModelRuntime.create({ authPath: path.join(agentDir, "auth.json"), modelsPath: path.join(agentDir, "models.json") });
   await modelRuntime.setRuntimeApiKey("router", "unused");
   const model = modelRuntime.getModel("router", modelId);
   if (!model) throw new Error(`model ${modelId} not configured`);
 
-  const systemPrompt = fs.readFileSync(path.join(here, "../../prompts/briefer.md"), "utf8")
+  const systemPrompt = fs.readFileSync(path.join(here, ask ? "../../prompts/asker.md" : "../../prompts/briefer.md"), "utf8")
+    .replaceAll("{{detailRules}}", ask ? detailRules(ask.detail) : "")
     .replaceAll("{{secondaryBullets}}", String(request.format?.secondaryBullets ?? 5))
     .replaceAll("{{primaryWords}}", String(request.format?.primaryWords ?? 80));
   const loader = new DefaultResourceLoader({
     cwd: "/tmp", agentDir,
-    extensionFactories: [seekerTools({ vault, searcher, context, format: request.format ?? {}, state, maxToolCalls: opts.maxToolCalls ?? 24, maxSubmits: opts.maxSubmits ?? 4 })],
+    extensionFactories: [seekerTools({ vault, searcher, context, format: request.format ?? {}, state, ask, maxToolCalls: opts.maxToolCalls ?? 24, maxSubmits: opts.maxSubmits ?? 4 })],
     noContextFiles: true,
     systemPromptOverride: () => systemPrompt,
     appendSystemPromptOverride: () => [],
@@ -142,7 +174,7 @@ export async function runBriefing(request, opts = {}) {
   await loader.reload();
   const { session } = await createAgentSession({
     cwd: "/tmp", agentDir, model, thinkingLevel: "off", modelRuntime, resourceLoader: loader,
-    tools: ["search_vault", "facts_about", "read_wiki_path", "backlinks", "submit_briefing"],
+    tools: ["search_vault", "facts_about", "read_wiki_path", "backlinks", ask ? "submit_answer" : "submit_briefing"],
     sessionManager: SessionManager.inMemory("/tmp"),
     // cacheWarming defaults to "idle" in Pi, which sends extra requests of its own. Never here: one request per step, ours.
     settingsManager: SettingsManager.inMemory({ cacheWarming: "off", compaction: { enabled: false }, retry: { enabled: true, maxRetries: 1 } }),
@@ -155,16 +187,26 @@ export async function runBriefing(request, opts = {}) {
   const rejections = [];                                       // every rejected submission, for diagnosis (validator messages only: no content beyond a short excerpt)
   session.subscribe((e) => {
     if (e.type === "message_end" && e.message?.role === "assistant") tap.response(e.message);
-    if (e.type === "tool_execution_end" && e.toolName === "submit_briefing" && e.isError) { lastRejection = JSON.stringify(e.result ?? "").slice(0, 600); rejections.push(String(e.result?.content?.[0]?.text ?? lastRejection).slice(0, 700)); }
+    if (e.type === "tool_execution_end" && e.toolName.startsWith("submit_") && e.isError) { lastRejection = JSON.stringify(e.result ?? "").slice(0, 600); rejections.push(String(e.result?.content?.[0]?.text ?? lastRejection).slice(0, 700)); }
   });
   try {
-    await session.prompt(buildUserMessage(request));
+    await session.prompt(ask ? buildAskMessage(request) : buildUserMessage(request));
   } finally {
     session.dispose();
     fs.rmSync(agentDir, { recursive: true, force: true });
   }
   // metadata only: never log content (see vault-conventions section 10)
   const meta = { ok: !!state.accepted, toolCalls: state.toolCalls, submits: state.submits, ms: Date.now() - started, model: modelId, search: searcher.stats };
-  if (!state.accepted) return { ...meta, error: "no accepted briefing", lastRejection, rejections };
+  if (!state.accepted) return { ...meta, error: ask ? "no accepted answer" : "no accepted briefing", lastRejection, rejections };
+  if (ask) return { ...meta, detail: ask.detail, found: !state.accepted.not_found, structured: state.accepted, markdown: renderAnswer(state.accepted) };
   return { ...meta, structured: state.accepted, markdown: renderBriefing(state.accepted) };
+}
+
+function detailRules(detail) {
+  const D = ASK_DETAIL[detail];
+  return {
+    bullets: `Detail "bullets": cited bullets only (at most ${D.bullets}, each one sentence of at most ${D.bulletWords} words). No paragraph.`,
+    medium: `Detail "medium": one paragraph of at most ${D.paragraph} words answering the question, then at most ${D.bullets} bullets (each at most ${D.bulletWords} words) for supporting facts that matter. Bullets are optional.`,
+    high: `Detail "high": one paragraph of at most ${D.paragraph} words, then at most ${D.bullets} bullets (each at most ${D.bulletWords} words). Include the history that matters (what changed and when), facts that are superseded, and any conflict between sources, stated side by side and never settled.`,
+  }[detail];
 }
