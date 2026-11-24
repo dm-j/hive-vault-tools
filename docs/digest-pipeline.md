@@ -8,6 +8,9 @@
   Per writer the oldest and the newest undigested day, as decided. Not wired into the daemon yet; today `cli.mjs digest due|run|compare` only.
 * **The model cites block NUMBERS; code writes the wikilinks** (`[[transcript#^block-id]]`), so a citation can never be invented. Emoji-only blocks are dropped before the model sees them
   (acknowledgement loops). A day of only noise needs no model call.
+* **Every digest line carries an id `^001`, `^002`, ... (the original digester's form)**, so a weekly digest can cite one claim of a daily one (`[[digest#^007]]`). Ids are targets of
+  citations, so they are never renumbered: a later run for the same day (late arrivals) must append under a marked section and continue the numbering. (Today a re-run replaces the file; the
+  append-only rule is to be built with the ledger before digests are scheduled.)
 * **Prompt variants** live in `prompts/digest/` (`chronicle`, `topics`, `actionable`, `minutes`, `eventlog` = the old digester's labelled log); compare them with `digest compare`.
   One call per day (chunk size raised via `--chunk`) gave shorter and better digests than 36k-character chunks.
 

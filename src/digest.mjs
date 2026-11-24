@@ -142,9 +142,10 @@ export function renderDigest(sections, blocks, meta) {
   const fm = ["---", "kind: digest", "level: day", `date: ${meta.date}`, `writer: ${meta.writer}`, `variant: ${meta.variant}`, `model: ${JSON.stringify(meta.model ?? "")}`,
     `generated: ${meta.generated}`, `input: ${meta.input}`, `blocks: ${blocks.length}`, `noise_blocks: ${meta.noise ?? 0}`, "sources:", ...[...new Set(blocks.map((b) => b.file))].map((f) => `  - "[[${f}]]"`), "---", ""];
   const body = [`# Digest ${meta.date} ${meta.writer}`, ""];
+  let seq = 0;                                          // every item gets a block id (^001, ^002, ...: the original digester form) so a digest line can itself be cited
   for (const s of sections) {
     body.push(`## ${s.title}`, "");
-    for (const it of s.items) body.push(`- ${it.text.trim().replace(/\s+/g, " ")} ${[...new Set(it.refs)].sort((a, b) => a - b).map((n) => link(byN.get(n))).join(" ")}`);
+    for (const it of s.items) body.push(`- ${it.text.trim().replace(/\s+/g, " ")} ${[...new Set(it.refs)].sort((a, b) => a - b).map((n) => link(byN.get(n))).join(" ")} ^${String(++seq).padStart(3, "0")}`);
     body.push("");
   }
   if (!sections.length) body.push("Nothing worth keeping.", "");

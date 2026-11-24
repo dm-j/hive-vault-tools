@@ -56,7 +56,7 @@ test("render: refs become real wikilinks to transcript blocks; stats count what 
   const secs = mergeSections([[{ title: "Plans", items: [{ text: "Class at 8am.", refs: [1] }] }], [{ title: "plans", items: [{ text: "Reminder set.", refs: [2, 2] }] }]]);
   assert.equal(secs.length, 1);
   const r = renderDigest(secs, blocks, { date: "2026-08-29", writer: "a", variant: "v", model: "m", generated: "2026-08-30T00:10:00Z", input: "x" });
-  assert.match(r.markdown, /kind: digest/); assert.ok(r.markdown.includes(`- Class at 8am. [[${currentMap().transcripts}/2026/08/29/a/c#^d-1]]`)); assert.match(r.markdown, /\^l-1\]\]$/m);
+  assert.match(r.markdown, /kind: digest/); assert.ok(r.markdown.includes(`- Class at 8am. [[${currentMap().transcripts}/2026/08/29/a/c#^d-1]]`)); assert.match(r.markdown, /\^l-1\]\] \^002$/m); assert.match(r.markdown, / \^001$/m);
   assert.equal(r.stats.blocksCited, 2); assert.equal(digestRel(currentMap(), "2026-08-29", "a"), "20-Daily/Digests/2026/08/29/a.md".replace("20-Daily/Digests", currentMap().daily));
 });
 
@@ -67,7 +67,7 @@ test("runDigest: the tool rejects bad refs and refs outside the chunk; an accept
   await assert.rejects(() => runDigest({ root, day, open: open([{ title: "T", items: [{ text: "x", refs: [7] }] }]) }), /not a block you were shown/);
   const r = await runDigest({ root, day, variant: "chronicle", open: open([{ title: "Timeline", items: [{ text: "00:05 David has a class at 8am.", refs: [1] }] }]) });
   assert.equal(r.ok, true); assert.match(r.markdown, /## Timeline/); assert.match(seen.at(-2), /CHRONICLE/); assert.match(seen.at(-1), /#1 David 00:05/);
-  assert.deepEqual(listVariants(), ["actionable", "chronicle", "eventlog", "minutes", "topics"]);
+  assert.deepEqual(listVariants(), ["actionable", "chronicle", "eventlog", "memory", "minutes", "topics"]);
   assert.throws(() => loadPrompt("../etc"), /unknown digest variant/);
 });
 
