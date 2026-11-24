@@ -111,8 +111,11 @@ a non-compatible verdict has a reason. It only reports: it never edits a fact an
 * **Limit:** it only sees pairs the lexical closeness test proposes, so a conflict between differently worded facts about different subjects is missed.
 
 ## Not built yet
-* Entity agent in the daemon's nightly pass (only the CLI runs it today); splitting entity pages at 200 lines beyond the by-year grouping.
+* Splitting entity pages at 200 lines beyond the by-year grouping.
 * The citation-support verifier. Reconciling `move.mjs` name fixing with the older `lint.mjs`.
 * qmd hits are re-ranked by kind but not yet with `rankFacts` (status and date order inside the fact class).
 * Closeness for the held-conflict gate is lexical (no embeddings): it will miss differently worded conflicts. The nightly lint is the net.
 * Import of the existing vault's `Fact` / `remember` / `constraint` notes (Option B). Declaring `MANAGER_COMPILER` in Ansible.
+
+## Nightly schedule (facts mode)
+03 names (dashes, case) · 04 judge · 05 entities (`MANAGER_ENTITIES_HOUR`; new names classified, pages rebuilt; skips remembered in `<GIT_DIR>/entities.json`).

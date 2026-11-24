@@ -107,6 +107,26 @@ export async function main(env = process.env) {
     log({ judge: "done", pairs: r.pairs, judged: r.judged, conflicts: r.conflicts, unclear: r.unclear, deferred: r.deferred, closed: r.closed.length, rejected: r.rejected ?? 0, commit: c });
     if (!r.rejected) { try { fs.writeFileSync(judgeStamp, day); } catch { /* retry next pass */ } }
   };
+  // Nightly entity pass (facts mode only): classify NEW subject names (one model call per batch, validated by code), then rebuild generated
+  // pages. Once a day at MANAGER_ENTITIES_HOUR (default 05). Skipped names are remembered outside the vault so nothing is asked twice.
+  const entHour = Number(env.MANAGER_ENTITIES_HOUR ?? 5), entStamp = path.join(gitDir, "entities-last-run"), entState = path.join(gitDir, "entities.json");
+  const nightlyEntities = async () => {
+    if (!factsMode || controlState(env.MANAGER_CONTROL) !== "running") return;
+    const t = new Date(), day = t.toLocaleDateString("sv");
+    if (t.getHours() !== entHour) return;
+    let last = ""; try { last = fs.readFileSync(entStamp, "utf8").trim(); } catch { /* never run */ }
+    if (last === day || !(await routerUp(routerUrl))) return;
+    const E = await import("../entities.mjs"), { decideEntities } = await import("./entity-agent.mjs"), { commitAll } = await import("./git.mjs");
+    const root = fs.realpathSync(vaultRoot);
+    let state = {}; try { state = JSON.parse(fs.readFileSync(entState, "utf8")); } catch { /* none yet */ }
+    const plan = E.planEntities(root, { skipped: state });
+    const r = await decideEntities({ root, plan, model, routerUrl, state });
+    const refreshed = E.refreshEntities(root, { write: true });
+    try { fs.writeFileSync(entState, JSON.stringify(state)); } catch { /* asked again next night */ }
+    const c = commitAll(vaultRoot, gitDir, `entities: ${r.applied.length} new, ${r.skipped.length} skipped`);
+    log({ entities: "done", candidates: plan.toCreate.length, applied: r.applied.length, skipped: r.skipped.length, rejected: r.rejected.length, rebuilt: refreshed.rebuilt, commit: c });
+    if (!r.rejected.length) { try { fs.writeFileSync(entStamp, day); } catch { /* retry next pass */ } }
+  };
   const step = makeStepper({
     control: env.MANAGER_CONTROL, log, status,
     maintFn: (write) => { if (Date.now() - lastMaint < maintEveryMs) return null; lastMaint = Date.now(); nightly(write); return maintain({ vaultRoot, gitDir, write, mode: env.MANAGER_RECONCILE ?? "full", log }); },
@@ -120,6 +140,7 @@ export async function main(env = process.env) {
   while (!stopping) {
     let state = "error";
     try { state = await step(); } catch (e) { log({ stepError: String(e.message).slice(0, 160) }); }
+    try { await nightlyEntities(); } catch (e) { log({ entitiesError: String(e.message).slice(0, 160) }); }
     try { await nightlyJudge(); } catch (e) { log({ judgeError: String(e.message).slice(0, 160) }); }
     fs.writeFileSync(heartbeat, JSON.stringify({ t: Date.now(), state, conflicts: status.conflicts }));   // freshness = health
     await new Promise((r) => setTimeout(r, intervalMs));
