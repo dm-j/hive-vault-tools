@@ -2,6 +2,7 @@
 // Usage:
 //   VAULT_ROOT=/vault node src/cli.mjs brief  < request.json   (request: {turns, briefings, hint})
 //   VAULT_ROOT=/vault node src/cli.mjs ask "question" [--ask-as "David's wife"] [--detail bullets|medium|high]   cited answer from the vault (perspective only; never limits what is searched)
+//   DIGEST_WRITERS=w1,w2 [DIGEST_ZONE=America/Chicago] node src/cli.mjs digest due|run|compare   daily digests of THIS host's writers only (run/compare: --writer W --date D [--variant V | --variants a,b] [--out FILE|DIR]; writes nothing into the vault)
 //   VAULT_ROOT=/vault node src/cli.mjs read '[[Note#^block]]'
 //   VAULT_ROOT=/vault node src/cli.mjs search "words"
 //   VAULT_ROOT=/vault INSTANCE=<writer-id> node src/cli.mjs append  < message.json   (transcript producer; no model)
@@ -18,6 +19,7 @@
 //   VAULT_ROOT=/vault node src/cli.mjs backlinks <note> [--limit N]   who links to a note (bare, suffix, relative, alias, frontmatter), with line and context
 //   VAULT_ROOT=/vault node src/cli.mjs blind [--limit N]   wikilinks whose target does not exist, grouped and classified
 import fs from "node:fs";
+import path from "node:path";
 import { Vault } from "./vault.mjs";
 
 const [cmd, ...args] = process.argv.slice(2);
@@ -28,6 +30,33 @@ if (cmd === "read") {
   out(new Vault(root).readLink(args[0] ?? ""));
 } else if (cmd === "search") {
   out(new Vault(root).search(args.join(" ")));
+} else if (cmd === "digest") {
+  const D = await import("./digest.mjs");
+  const [sub] = args, rr = fs.realpathSync(root), opt = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : undefined; };
+  const writers = (process.env.DIGEST_WRITERS ?? "").split(",").filter(Boolean);
+  if (!writers.length) { process.stderr.write("DIGEST_WRITERS is required: the writer ids of the agents on THIS host (a host digests only its own)\n"); process.exit(64); }
+  const { days, foreign } = D.writerDays(rr, writers);
+  const model = process.env.MANAGER_MODEL ?? "role/cheap-worker", routerUrl = process.env.ROUTER_URL ?? "http://prefixrouter:8787";
+  if (sub === "due") {
+    let ledger = {}; try { ledger = JSON.parse(fs.readFileSync(process.env.DIGEST_STATE ?? "/nonexistent", "utf8")); } catch { /* none */ }
+    out({ writers, foreignWritersIgnored: foreign, due: D.dueDays(rr, days, ledger, { today: D.todayIn(process.env.DIGEST_ZONE ?? "UTC") }).map((d) => ({ date: d.date, writer: d.writer, files: d.files.length })) });
+  } else if (sub === "run" || sub === "compare") {
+    const writer = opt("--writer") ?? writers[0], date = opt("--date");
+    if (!writers.includes(writer)) { process.stderr.write(`${writer} is not one of this host's writers (${writers.join(", ")})\n`); process.exit(64); }
+    const day = days.find((d) => d.writer === writer && d.date === date);
+    if (!day) { process.stderr.write(`no transcript for ${writer} on ${date}\n`); process.exit(66); }
+    const variants = sub === "run" ? [opt("--variant") ?? "actionable"] : (opt("--variants") ?? D.listVariants().join(",")).split(",");
+    const to = opt("--out"), results = [];
+    if (sub === "compare" && to) fs.mkdirSync(to, { recursive: true });
+    for (const variant of variants) {
+      const t0 = Date.now(), r = await D.runDigest({ root: rr, day, variant, model, routerUrl, maxChars: opt("--chunk") ? Number(opt("--chunk")) : undefined });
+      const file = r.markdown && to ? (sub === "compare" ? path.join(to, `${variant}.md`) : to) : null;
+      if (file) fs.writeFileSync(file, r.markdown);
+      results.push({ variant, ok: r.ok, ...r.stats, chunks: r.chunks, calls: r.calls, ms: Date.now() - t0, rejections: r.rejections?.length, error: r.error, out: file });
+      if (sub === "run" && !to && r.markdown) process.stdout.write(r.markdown + "\n");
+    }
+    out(results);
+  } else { process.stderr.write("usage: cli.mjs digest due|run|compare\n"); process.exit(64); }
 } else if (cmd === "ask") {
   const { runAsk } = await import("./briefing/brief.mjs");
   const opt = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : undefined; };

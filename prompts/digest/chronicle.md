@@ -1,0 +1,1 @@
+Style: CHRONICLE. One section titled "Timeline". Items in time order, one per meaningful exchange or event, each starting with the local time it happened ("00:05 ..."). Merge a back-and-forth about one thing into one item. Aim for the shortest list that lets someone reconstruct the day.

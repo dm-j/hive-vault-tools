@@ -1,4 +1,16 @@
-# Digest pipeline and configurable vault folders (design, 2026-11-19; nothing here is built)
+# Digest pipeline and configurable vault folders (design, 2026-11-19; the daily digest step is being built, see "Update 2026-11-24")
+
+## Update 2026-11-24 (operator): hosts digest only their own agents; shortly after local midnight
+* **A host digests only the writers declared on it.** The list is derived by Ansible from the same `transcript_groups` declaration the transcript sidecar uses, and verify
+  asserts both agree. A writer folder in the transcripts tree that is not on the list arrived by sync from another host and is never read. Each host therefore writes only
+  files named for its own writers, two hosts can never produce the same digest, and a partitioned host rejoins without conflicts. (Built: `writerDays`, `DIGEST_WRITERS`.)
+* **Schedule:** a few minutes after local midnight (the agent's zone, as the sidecar's day folders), replacing the 04:07 slot below: the day is final once midnight has passed.
+  Per writer the oldest and the newest undigested day, as decided. Not wired into the daemon yet; today `cli.mjs digest due|run|compare` only.
+* **The model cites block NUMBERS; code writes the wikilinks** (`[[transcript#^block-id]]`), so a citation can never be invented. Emoji-only blocks are dropped before the model sees them
+  (acknowledgement loops). A day of only noise needs no model call.
+* **Prompt variants** live in `prompts/digest/` (`chronicle`, `topics`, `actionable`, `minutes`, `eventlog` = the old digester's labelled log); compare them with `digest compare`.
+  One call per day (chunk size raised via `--chunk`) gave shorter and better digests than 36k-character chunks.
+
 
 Decisions recorded 2026-11-19 (operator): quarters instead of seasons; ISO weeks with the Thursday rule; each digest run takes the
 oldest and the newest undigested day; the old records are imported as the base; entity ambiguity is resolved by asking the user
