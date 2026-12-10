@@ -40,7 +40,7 @@ if (cmd === "read") {
   const model = process.env.MANAGER_MODEL ?? "role/cheap-worker", routerUrl = process.env.ROUTER_URL ?? "http://prefixrouter:8787";
   if (sub === "due") {
     let ledger = {}; try { ledger = JSON.parse(fs.readFileSync(process.env.DIGEST_STATE ?? "/nonexistent", "utf8")); } catch { /* none */ }
-    out({ writers, prefix, foreignWritersIgnored: foreign, due: D.dueDays(rr, days, ledger, { today: D.todayIn(process.env.DIGEST_ZONE ?? "UTC") }).map((d) => ({ date: d.date, writer: d.writer, files: d.files.length })) });
+    out({ writers, prefix, foreignWritersIgnored: foreign, due: D.dueDays(rr, days, ledger, { today: opt("--today") ?? D.todayIn(process.env.DIGEST_ZONE ?? "UTC") }).map((d) => ({ date: d.date, writer: d.writer, files: d.files.length })) });
   } else if (sub === "run" || sub === "compare") {
     const writer = opt("--writer") ?? writers[0] ?? days[0]?.writer, date = opt("--date");
     const own = [...new Set(days.map((d) => d.writer))];
