@@ -213,3 +213,13 @@ per-conversation transcripts; `src/hygiene.mjs` and `src/lint.mjs` (`vault-lint`
 3. Daily digest job with its validator; then weekly, monthly, seasonal, yearly.
 4. Alias index, link validator, nightly entity scan, `Registry/Questions`.
 5. Un-pause the manager (the operator's decision, a separate step).
+
+## Update 2026-12-10 (operator): agents made after the host was declared; digest alone; by hand
+* **Own writers by prefix.** `MANAGER_DIGEST_PREFIX` (daemon) and `DIGEST_PREFIX` (CLI), e.g. `hive-maple` (= the sidecar's `idPrefix`: `<host>-<tenant>`): every writer folder named
+  `<prefix>-<agent>` under the transcripts tree is this host's own, so an agent created in conversation is digested with no declared list. Another server's writers have another prefix
+  (and a look-alike such as `hive-maplex-bob` does not match) and stay foreign: still listed, never read. Combine with the declared list or use either alone.
+* **Digest while the rest of the manager is paused:** `MANAGER_DIGEST_WHEN_PAUSED=1`. The digest is append-only, every line cites a transcript block, and a day with nothing but
+  noise (or no transcript) needs no model; the entity, name and judge jobs stay paused.
+* **By hand:** `DIGEST_PREFIX=hive-maple [DIGEST_STATE=<ledger file>] [DIGEST_ZONE=...] node src/cli.mjs digest now [--today YYYY-MM-DD]` runs the nightly pass once and WRITES the digests
+  (the other subcommands write nothing). Stop the manager first if `DIGEST_STATE` is the manager's own ledger.
+* Also fixed: the modules that found their own directory with `new URL(import.meta.url).pathname` broke on Windows (`C:\C:\...`); they use `fileURLToPath` now (all 9 digest tests ran here).

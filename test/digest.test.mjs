@@ -136,3 +136,30 @@ test("runNightly: only this host's writers, oldest and newest due day, ledger re
   const q = path.join(root, map.registry, "Questions/digest-2026-08-27-mine.md"); assert.match(fs.readFileSync(q, "utf8"), /status: open/);
   await runNightly({ root, writers: ["mine"], ledger, today: "2026-08-30", open }); assert.equal(fs.readdirSync(path.dirname(q)).length, 1);
 });
+
+// ---- own writers by prefix (agents made after the host was declared) ------------------------------------------------------------
+
+test("prefix: every <host>-<tenant>-<agent> folder is this host's own; other prefixes, look-alikes and bad names stay foreign", () => {
+  const { root, w } = mk();
+  for (const wr of ["hive-maple-juniper", "hive-maple-concierge", "hive-maplex-bob", "hive-other-ana", "hive-maple-"]) w("2026-08-29", wr, "c.md", body(wr));
+  const r = writerDays(root, [], { prefix: "hive-maple" });
+  assert.deepEqual(r.days.map((d) => d.writer), ["hive-maple-concierge", "hive-maple-juniper"]);
+  assert.deepEqual(r.foreign, ["hive-maple-", "hive-maplex-bob", "hive-other-ana"]);
+  assert.deepEqual(writerDays(root, ["hive-other-ana"], { prefix: "" }).days.map((d) => d.writer), ["hive-other-ana"], "no prefix: only the declared list, as before");
+});
+
+test("runNightly with a prefix digests a new agent's yesterday, skips an agent with no transcript, and never writes a foreign agent's digest", async () => {
+  const { root, map, w } = mk();
+  w("2026-08-29", "hive-maple-juniper", "cli-local.md", body("a"));         // yesterday: digested
+  w("2026-08-30", "hive-maple-juniper", "cli-local.md", body("today"));     // today: not final
+  w("2026-08-29", "hive-other-ana", "c.md", body("x"));                     // another server's agent, arrived by sync
+  const calls = [], open = async ({ factory }) => { const tools = {}; factory({ registerTool: (t) => (tools[t.name] = t) }); return { session: { prompt: async (m) => { calls.push(m); await tools.submit_digest.execute("i", { sections: [{ title: "Events", items: [{ text: "David has a class.", refs: [1] }] }] }); } }, dispose() {} }; };
+  const ledger = {};
+  const r = await runNightly({ root, writers: [], prefix: "hive-maple", ledger, today: "2026-08-30", open });
+  assert.equal(r.written, 1); assert.equal(calls.length, 1); assert.equal(r.foreign, 1);
+  assert.ok(fs.existsSync(path.join(root, digestRel(map, "2026-08-29", "hive-maple-juniper"))));
+  assert.equal(fs.existsSync(path.join(root, digestRel(map, "2026-08-29", "hive-other-ana"))), false);
+  assert.equal(fs.existsSync(path.join(root, digestRel(map, "2026-08-30", "hive-maple-juniper"))), false);
+  const quiet = await runNightly({ root, writers: [], prefix: "hive-maple", ledger, today: "2026-08-30", open: async () => { throw new Error("no model may be woken"); } });
+  assert.equal(quiet.written + quiet.appended + quiet.failed, 0);       // nothing new: nothing runs
+});

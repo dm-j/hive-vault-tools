@@ -4,13 +4,14 @@
 // once, within a per-night budget, newest facts first.
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { Type } from "typebox";
 import { openSession as realOpen } from "../pi.mjs";
 import { currentMap } from "../vault-map.mjs";
 import { readFacts, contradictionCandidates } from "../facts.mjs";
 import { renderFrontmatter, writeAtomic, patchMeta, splitDoc } from "./fm.mjs";
 
-const here = path.dirname(new URL(import.meta.url).pathname);
+const here = path.dirname(fileURLToPath(import.meta.url));
 const text = (t) => ({ content: [{ type: "text", text: t }], details: {} });
 const one = (s) => String(s).replace(/\s+/g, " ").trim().slice(0, 400);
 const VERDICTS = ["compatible", "conflict", "unclear"];

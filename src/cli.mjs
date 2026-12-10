@@ -2,7 +2,7 @@
 // Usage:
 //   VAULT_ROOT=/vault node src/cli.mjs brief  < request.json   (request: {turns, briefings, hint})
 //   VAULT_ROOT=/vault node src/cli.mjs ask "question" [--ask-as "David's wife"] [--detail bullets|medium|high]   cited answer from the vault (perspective only; never limits what is searched)
-//   DIGEST_WRITERS=w1,w2 [DIGEST_ZONE=America/Chicago] node src/cli.mjs digest due|run|compare   daily digests of THIS host's writers only (run/compare: --writer W --date D [--variant V | --variants a,b] [--out FILE|DIR]; writes nothing into the vault)
+//   DIGEST_WRITERS=w1,w2 [DIGEST_ZONE=America/Chicago] node src/cli.mjs digest due|now|run|compare   daily digests of THIS host's writers only (run/compare: --writer W --date D [--variant V | --variants a,b] [--out FILE|DIR]; writes nothing into the vault)
 //   VAULT_ROOT=/vault node src/cli.mjs read '[[Note#^block]]'
 //   VAULT_ROOT=/vault node src/cli.mjs search "words"
 //   VAULT_ROOT=/vault INSTANCE=<writer-id> node src/cli.mjs append  < message.json   (transcript producer; no model)
@@ -34,15 +34,17 @@ if (cmd === "read") {
   const D = await import("./digest.mjs");
   const [sub] = args, rr = fs.realpathSync(root), opt = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : undefined; };
   const writers = (process.env.DIGEST_WRITERS ?? "").split(",").filter(Boolean);
-  if (!writers.length) { process.stderr.write("DIGEST_WRITERS is required: the writer ids of the agents on THIS host (a host digests only its own)\n"); process.exit(64); }
-  const { days, foreign } = D.writerDays(rr, writers);
+  const prefix = process.env.DIGEST_PREFIX ?? "";
+  if (!writers.length && !prefix) { process.stderr.write("DIGEST_WRITERS (the writer ids of the agents on THIS host) or DIGEST_PREFIX (this host and tenant, e.g. hive-maple) is required: a host digests only its own\n"); process.exit(64); }
+  const { days, foreign } = D.writerDays(rr, writers, { prefix });
   const model = process.env.MANAGER_MODEL ?? "role/cheap-worker", routerUrl = process.env.ROUTER_URL ?? "http://prefixrouter:8787";
   if (sub === "due") {
     let ledger = {}; try { ledger = JSON.parse(fs.readFileSync(process.env.DIGEST_STATE ?? "/nonexistent", "utf8")); } catch { /* none */ }
-    out({ writers, foreignWritersIgnored: foreign, due: D.dueDays(rr, days, ledger, { today: D.todayIn(process.env.DIGEST_ZONE ?? "UTC") }).map((d) => ({ date: d.date, writer: d.writer, files: d.files.length })) });
+    out({ writers, prefix, foreignWritersIgnored: foreign, due: D.dueDays(rr, days, ledger, { today: D.todayIn(process.env.DIGEST_ZONE ?? "UTC") }).map((d) => ({ date: d.date, writer: d.writer, files: d.files.length })) });
   } else if (sub === "run" || sub === "compare") {
-    const writer = opt("--writer") ?? writers[0], date = opt("--date");
-    if (!writers.includes(writer)) { process.stderr.write(`${writer} is not one of this host's writers (${writers.join(", ")})\n`); process.exit(64); }
+    const writer = opt("--writer") ?? writers[0] ?? days[0]?.writer, date = opt("--date");
+    const own = [...new Set(days.map((d) => d.writer))];
+    if (!own.includes(writer)) { process.stderr.write(`${writer} is not one of this host's writers with a transcript (${own.join(", ") || "none"})\n`); process.exit(64); }
     const day = days.find((d) => d.writer === writer && d.date === date);
     if (!day) { process.stderr.write(`no transcript for ${writer} on ${date}\n`); process.exit(66); }
     const variants = sub === "run" ? [opt("--variant") ?? D.DEFAULT_VARIANT] : (opt("--variants") ?? D.listVariants().join(",")).split(",");
@@ -56,7 +58,18 @@ if (cmd === "read") {
       if (sub === "run" && !to && r.markdown) process.stdout.write(r.markdown + "\n");
     }
     out(results);
-  } else { process.stderr.write("usage: cli.mjs digest due|run|compare\n"); process.exit(64); }
+  } else if (sub === "now") {
+    // The nightly pass, once, by hand: WRITES the digests into the vault (due|run|compare do not). The same code as the manager's nightly job, so a
+    // digest made here is the one the nightly job would have made. DIGEST_STATE is the ledger file (kept between runs; the manager's own is
+    // <vault>/.git-hive/digest.json: point at it only when the manager is stopped). Optional: --today YYYY-MM-DD (default: today in DIGEST_ZONE).
+    let ledger = {}; const stateFile = process.env.DIGEST_STATE;
+    if (stateFile) { try { ledger = JSON.parse(fs.readFileSync(stateFile, "utf8")); } catch { /* none yet */ } }
+    const today = opt("--today") ?? D.todayIn(process.env.DIGEST_ZONE ?? "UTC");
+    const r = await D.runNightly({ root: rr, writers, prefix, ledger, today, variant: opt("--variant") ?? D.DEFAULT_VARIANT, model, routerUrl });
+    if (stateFile) fs.writeFileSync(stateFile, JSON.stringify(ledger));
+    out({ today, ...r });
+    if (r.failed) process.exit(1);
+  } else { process.stderr.write("usage: cli.mjs digest due|run|compare|now\n"); process.exit(64); }
 } else if (cmd === "ask") {
   const { runAsk } = await import("./briefing/brief.mjs");
   const opt = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : undefined; };

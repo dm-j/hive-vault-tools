@@ -4,6 +4,7 @@ import { rerank } from "./rank.mjs";
 import { searchFacts } from "../facts.mjs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { Vault } from "../vault.mjs";
@@ -13,7 +14,7 @@ import { validateBriefing, renderBriefing, validateAnswer, renderAnswer, ASK_DET
 import { createInferenceTap } from "./debug-tap.mjs";
 
 const text = (t) => ({ content: [{ type: "text", text: t }], details: {} });
-const here = path.dirname(new URL(import.meta.url).pathname);
+const here = path.dirname(fileURLToPath(import.meta.url));
 
 export function seekerTools({ vault, searcher, context, format, state, maxToolCalls, maxSubmits, ask = null }) {
   return (pi) => {

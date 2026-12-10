@@ -132,11 +132,14 @@ export async function main(env = process.env) {
   // agent's zone) a few minutes after midnight (+ a per-day jitter), or at start-up if that was missed. Per writer: the oldest and the newest
   // undigested day. Append-only (digest.digestDay). Dormant unless writers are declared.
   const dgWriters = (env.MANAGER_DIGEST_WRITERS ?? "").split(",").filter(Boolean), dgZone = env.MANAGER_DIGEST_ZONE ?? "UTC";
+  const dgPrefix = env.MANAGER_DIGEST_PREFIX ?? "", dgWhenPaused = env.MANAGER_DIGEST_WHEN_PAUSED === "1";
   const dgVariant = env.MANAGER_DIGEST_VARIANT ?? "memory", dgAfterMin = Number(env.MANAGER_DIGEST_AFTER_MIN ?? 7);
   const dgStamp = path.join(gitDir, "digest-last-run"), dgLedger = path.join(gitDir, "digest.json");
   let dgJitter = { day: "", min: 0 };
   const nightlyDigest = async () => {
-    if (!dgWriters.length || controlState(env.MANAGER_CONTROL) !== "running") return;
+    // MANAGER_DIGEST_PREFIX: also the agents of this host and tenant that were made after the host was declared (no list to keep). MANAGER_DIGEST_WHEN_PAUSED=1:
+    // the digest (append-only, every line cited) runs while the rest of the manager stays paused.
+    if ((!dgWriters.length && !dgPrefix) || (!dgWhenPaused && controlState(env.MANAGER_CONTROL) !== "running")) return;
     const D = await import("../digest.mjs"), today = D.todayIn(dgZone);
     if (dgJitter.day !== today) dgJitter = { day: today, min: Math.floor(Math.random() * 6) };
     const parts = new Intl.DateTimeFormat("en-GB", { timeZone: dgZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date());
@@ -146,7 +149,7 @@ export async function main(env = process.env) {
     if (last === today || !(await routerUp(routerUrl))) return;
     const root = fs.realpathSync(vaultRoot), { commitAll } = await import("./git.mjs");
     let ledger = {}; try { ledger = JSON.parse(fs.readFileSync(dgLedger, "utf8")); } catch { /* none yet */ }
-    const out = await D.runNightly({ root, writers: dgWriters, ledger, today, variant: dgVariant, model, routerUrl });
+    const out = await D.runNightly({ root, writers: dgWriters, prefix: dgPrefix, ledger, today, variant: dgVariant, model, routerUrl });
     try { fs.writeFileSync(dgLedger, JSON.stringify(ledger)); } catch { /* retried next day */ }
     const c = commitAll(vaultRoot, gitDir, `digests: ${out.written} new, ${out.appended} appended`);
     log({ digest: "done", ...out, commit: c });

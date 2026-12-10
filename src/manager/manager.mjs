@@ -1,6 +1,7 @@
 // Orchestrates one ingest: register original -> commit -> compile (staged) -> validate -> apply -> commit.
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { Vault } from "../vault.mjs";
 import { currentMap } from "../vault-map.mjs";
 import { registerOriginal, isStable, repairOrphans } from "./ingest.mjs";
@@ -12,7 +13,7 @@ import { ensureRepo, commitAll } from "./git.mjs";
 import { writeIndex } from "./index.mjs";
 import { isConflictName } from "./maintenance.mjs";
 
-const here = path.dirname(new URL(import.meta.url).pathname);
+const here = path.dirname(fileURLToPath(import.meta.url));
 const iso = (d) => d.toISOString().replace(/\.\d+Z$/, "Z");
 
 export function initVault(vaultRoot, gitDir) {

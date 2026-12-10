@@ -3,18 +3,20 @@
 // The model cites blocks by number; code turns numbers into `[[transcript#^block-id]]`, so a citation can never be invented.
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import crypto from "node:crypto";
 import { Type } from "typebox";
 import { openSession as realOpen } from "./pi.mjs";
 import { currentMap } from "./vault-map.mjs";
 import { renderFrontmatter } from "./manager/fm.mjs";
 
-const here = path.dirname(new URL(import.meta.url).pathname);
+const here = path.dirname(fileURLToPath(import.meta.url));
 const sha = (s) => crypto.createHash("sha256").update(s).digest("hex");
 const text = (t) => ({ content: [{ type: "text", text: t }], details: {} });
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const wordCount = (s) => String(s).replace(/\[\[[^\]]*\]\]/g, " ").split(/\s+/).filter(Boolean).length;
 
+const WRITER_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 export const DEFAULT_VARIANT = "memory";            // adopted 2026-11-24 (retrieval test: 12/12 with item-level citations)
 export const VARIANTS_DIR = path.join(here, "../prompts/digest");
 export const listVariants = () => fs.readdirSync(VARIANTS_DIR).filter((f) => f.endsWith(".md") && !f.startsWith("_")).map((f) => f.slice(0, -3)).sort();
@@ -26,15 +28,18 @@ export const listVariants = () => fs.readdirSync(VARIANTS_DIR).filter((f) => f.e
  * A writer folder that is not in `writers` belongs to another host (it arrived by sync) and is never read, so two hosts can never
  * digest the same thing and a partition can heal without conflicts. Returns { days: [{date, writer, files}], foreign: [writer...] }.
  */
-export function writerDays(root, writers, { map = currentMap() } = {}) {
+export function writerDays(root, writers, { map = currentMap(), prefix = "" } = {}) {
+  // `prefix` (this host's and tenant's writer-id prefix, e.g. hive-maple) adds every writer folder named <prefix>-<agent>: an agent made after the
+  // host was declared is still this host's own, and another host's folders have a different prefix, so they stay foreign.
   const base = path.join(root, map.transcripts), own = new Set(writers), days = [], foreign = new Set();
+  const mine = (n) => own.has(n) || (prefix !== "" && n.startsWith(prefix + "-") && n.length > prefix.length + 1 && WRITER_RE.test(n));
   const ls = (d) => { try { return fs.readdirSync(d, { withFileTypes: true }); } catch { return []; } };
   for (const y of ls(base)) for (const m of ls(path.join(base, y.name))) for (const d of ls(path.join(base, y.name, m.name))) {
     if (!d.isDirectory()) continue;
     const date = `${y.name}-${m.name}-${d.name}`; if (!DAY.test(date)) continue;
     for (const w of ls(path.join(base, y.name, m.name, d.name))) {
       if (!w.isDirectory()) continue;
-      if (!own.has(w.name)) { foreign.add(w.name); continue; }
+      if (!mine(w.name)) { foreign.add(w.name); continue; }
       const dir = path.join(base, y.name, m.name, d.name, w.name);
       const files = ls(dir).filter((f) => f.isFile() && f.name.endsWith(".md") && !f.name.startsWith(".")).map((f) => `${map.transcripts}/${y.name}/${m.name}/${d.name}/${w.name}/${f.name}`).sort();
       if (files.length) days.push({ date, writer: w.name, files });
@@ -242,8 +247,8 @@ export async function digestDay({ root, day, variant = DEFAULT_VARIANT, model, r
  * One night's pass for this host's writers: the oldest and newest undigested day per writer (dueDays), each through digestDay. Updates `ledger`
  * in place. A transcript whose digested history changed becomes an open Registry question (once) and is never touched. Returns counts.
  */
-export async function runNightly({ root, writers, ledger, today, variant = DEFAULT_VARIANT, model, routerUrl, map = currentMap(), open = realOpen, now = new Date() }) {
-  const { days, foreign } = writerDays(root, writers, { map }), out = { written: 0, appended: 0, unchanged: 0, changed: 0, failed: 0, foreign: foreign.length };
+export async function runNightly({ root, writers, prefix = "", ledger, today, variant = DEFAULT_VARIANT, model, routerUrl, map = currentMap(), open = realOpen, now = new Date() }) {
+  const { days, foreign } = writerDays(root, writers, { map, prefix }), out = { written: 0, appended: 0, unchanged: 0, changed: 0, failed: 0, foreign: foreign.length };
   for (const day of dueDays(root, days, ledger, { today })) {
     const r = await digestDay({ root, day, variant, model, routerUrl, map, open, now });
     if (r.status === "failed") { out.failed++; continue; }

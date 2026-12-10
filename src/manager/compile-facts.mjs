@@ -2,11 +2,12 @@
 // reviews ONLY what did not move. See docs/fact-model.md and src/manager/factstage.mjs.
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { Type } from "typebox";
 import { openSession } from "../pi.mjs";
 import { searchFacts, readFacts } from "../facts.mjs";
 
-const here = path.dirname(new URL(import.meta.url).pathname);
+const here = path.dirname(fileURLToPath(import.meta.url));
 const text = (t) => ({ content: [{ type: "text", text: t }], details: {} });
 const MAX_SOURCE_CHARS = 30000;
 

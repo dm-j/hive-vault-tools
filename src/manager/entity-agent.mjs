@@ -2,11 +2,12 @@
 // every answer is validated and applied by code (entities.mjs). No prose is written by the model.
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { Type } from "typebox";
 import { openSession as realOpen } from "../pi.mjs";
 import { ENTITY_KINDS, applyDecision } from "../entities.mjs";
 
-const here = path.dirname(new URL(import.meta.url).pathname);
+const here = path.dirname(fileURLToPath(import.meta.url));
 const text = (t) => ({ content: [{ type: "text", text: t }], details: {} });
 const quote = (s) => String(s).replace(/\s+/g, " ").slice(0, 220);
 
