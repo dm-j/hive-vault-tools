@@ -134,7 +134,7 @@ export async function main(env = process.env) {
   const dgWriters = (env.MANAGER_DIGEST_WRITERS ?? "").split(",").filter(Boolean), dgZone = env.MANAGER_DIGEST_ZONE ?? "UTC";
   const dgPrefix = env.MANAGER_DIGEST_PREFIX ?? "", dgWhenPaused = env.MANAGER_DIGEST_WHEN_PAUSED === "1";
   const dgVariant = env.MANAGER_DIGEST_VARIANT ?? "memory", dgAfterMin = Number(env.MANAGER_DIGEST_AFTER_MIN ?? 7);
-  const dgStamp = path.join(gitDir, "digest-last-run"), dgLedger = path.join(gitDir, "digest.json");
+  const dgRetry = path.join(gitDir, "digest-retry-after"), dgBreaker = path.join(gitDir, "digest-breaker.json"), dgStamp = path.join(gitDir, "digest-last-run"), dgLedger = path.join(gitDir, "digest.json");
   let dgJitter = { day: "", min: 0 };
   const nightlyDigest = async () => {
     // MANAGER_DIGEST_PREFIX: also the agents of this host and tenant that were made after the host was declared (no list to keep). MANAGER_DIGEST_WHEN_PAUSED=1:
@@ -147,13 +147,17 @@ export async function main(env = process.env) {
     if (minutes < dgAfterMin + dgJitter.min) return;
     let last = ""; try { last = fs.readFileSync(dgStamp, "utf8").trim(); } catch { /* never run */ }
     if (last === today || !(await routerUp(routerUrl))) return;
+    // A pass that left failures is not repeated on the next poll (10 s): wait out the cool-down, so a day that cannot be digested costs a few calls per half hour, not a call per poll.
+    let retryAfter = 0; try { retryAfter = Number(fs.readFileSync(dgRetry, "utf8")); } catch { /* none */ }
+    if (Date.now() < retryAfter) return;
     const root = fs.realpathSync(vaultRoot), { commitAll } = await import("./git.mjs");
     let ledger = {}; try { ledger = JSON.parse(fs.readFileSync(dgLedger, "utf8")); } catch { /* none yet */ }
-    const out = await D.runNightly({ root, writers: dgWriters, prefix: dgPrefix, ledger, today, variant: dgVariant, model: env.MANAGER_DIGEST_MODEL || model, routerUrl, failLog: path.join(gitDir, "digest-failures.jsonl") });
+    const out = await D.runNightly({ root, writers: dgWriters, prefix: dgPrefix, ledger, today, variant: dgVariant, model: env.MANAGER_DIGEST_MODEL || model, routerUrl, failLog: path.join(gitDir, "digest-failures.jsonl"), breakerFile: dgBreaker });
     try { fs.writeFileSync(dgLedger, JSON.stringify(ledger)); } catch { /* retried next day */ }
     const c = commitAll(vaultRoot, gitDir, `digests: ${out.written} new, ${out.appended} appended`);
     log({ digest: "done", ...out, commit: c });
-    if (!out.failed) { try { fs.writeFileSync(dgStamp, today); } catch { /* retry next pass */ } }
+    if (!out.failed) { try { fs.writeFileSync(dgStamp, today); fs.rmSync(dgRetry, { force: true }); } catch { /* retry next pass */ } }
+    else { try { fs.writeFileSync(dgRetry, String(Date.now() + 30 * 60e3)); } catch { /* best effort */ } }
   };
   const step = makeStepper({
     control: env.MANAGER_CONTROL, log, status,
