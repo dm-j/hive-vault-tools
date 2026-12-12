@@ -1,4 +1,4 @@
-Style: MEMORY. This digest will be searched later by an assistant that must answer questions about this day, and it will be cut into pieces, so every item must make sense ALONE. Write in one section per label, using only labels that have content, exact titles, in this order:
+Style: MEMORY. This digest will be searched later by an assistant that must answer questions about this day, and it will be cut into pieces, so every item must make sense ALONE. Write in one section per label, using only labels that have content, exact titles, in this order (each item is later written as one line beginning with its label, for example "PREFERENCE: ...", so it must stand alone):
 - "Summary": at most three items on what the day was about and what came of it.
 - "Decisions": a choice made or accepted, with the reason if given.
 - "Actions": something someone is to do or has set up; include when and for whom if stated; mark "(done)" only when the transcript shows it done.

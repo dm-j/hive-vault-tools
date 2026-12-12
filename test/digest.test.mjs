@@ -56,7 +56,7 @@ test("render: refs become real wikilinks to transcript blocks; stats count what 
   const secs = mergeSections([[{ title: "Plans", items: [{ text: "Class at 8am.", refs: [1] }] }], [{ title: "plans", items: [{ text: "Reminder set.", refs: [2, 2] }] }]]);
   assert.equal(secs.length, 1);
   const r = renderDigest(secs, blocks, { date: "2026-08-29", writer: "a", variant: "v", model: "m", generated: "2026-08-30T00:10:00Z", input: "x" });
-  assert.match(r.markdown, /kind: digest/); assert.ok(r.markdown.includes(`- Class at 8am. [[${currentMap().transcripts}/2026/08/29/a/c#^d-1]]`)); assert.match(r.markdown, /\^l-1\]\] \^002$/m); assert.match(r.markdown, / \^001$/m);
+  assert.match(r.markdown, /kind: digest/); assert.ok(r.markdown.includes(`- PLANS: Class at 8am. [[${currentMap().transcripts}/2026/08/29/a/c#^d-1]]`)); assert.match(r.markdown, /\^l-1\]\] \^002$/m); assert.match(r.markdown, / \^001$/m);
   assert.equal(r.stats.blocksCited, 2); assert.equal(digestRel(currentMap(), "2026-08-29", "a"), "20-Daily/Digests/2026/08/29/a.md".replace("20-Daily/Digests", currentMap().daily));
 });
 
@@ -66,7 +66,7 @@ test("runDigest: the tool rejects bad refs and refs outside the chunk; an accept
   const open = (answer) => async ({ factory, systemPrompt }) => { const tools = {}; factory({ registerTool: (t) => (tools[t.name] = t) }); seen.push(systemPrompt); return { session: { prompt: async (m) => { seen.push(m); await tools.submit_digest.execute("i", { sections: answer }); } }, dispose() {} }; };
   await assert.rejects(() => runDigest({ root, day, open: open([{ title: "T", items: [{ text: "x", refs: [7] }] }]) }), /not a block you were shown/);
   const r = await runDigest({ root, day, variant: "chronicle", open: open([{ title: "Timeline", items: [{ text: "00:05 David has a class at 8am.", refs: [1] }] }]) });
-  assert.equal(r.ok, true); assert.match(r.markdown, /## Timeline/); assert.match(seen.at(-2), /CHRONICLE/); assert.match(seen.at(-1), /#1 David 00:05/);
+  assert.equal(r.ok, true); assert.match(r.markdown, /^- TIMELINE: 00:05 David has a class/m); assert.doesNotMatch(r.markdown, /^#{2,} /m, "no section headers in a digest"); assert.match(seen.at(-2), /CHRONICLE/); assert.match(seen.at(-1), /#1 David 00:05/);
   assert.deepEqual(listVariants(), ["actionable", "chronicle", "eventlog", "memory", "minutes", "topics"]);
   assert.throws(() => loadPrompt("../etc"), /unknown digest variant/);
 });
@@ -102,7 +102,7 @@ test("digestDay is append-only: writes once, appends late arrivals with continui
   const r2 = await digestDay({ root, day: day(), open: open((m) => { seen.push(m); return [{ text: "David has a haircut at 11:15.", refs: [3] }]; }) });
   assert.equal(r2.status, "appended"); assert.doesNotMatch(seen[0], /Pound class/); assert.match(seen[0], /#3 David/);
   const t2 = fs.readFileSync(abs, "utf8");
-  assert.match(t2, /## Late arrivals \(.*blocks 3 to 4\)/); assert.match(t2, /### Events/); assert.match(t2, /haircut at 11:15\. \[\[.*#\^d-late\]\] \^002$/m);
+  assert.match(t2, /## Late arrivals \(.*blocks 3 to 4\)/); assert.match(t2, /^- EVENT: David has a haircut at 11:15\. \[\[.*#\^d-late\]\] \^002$/m);
   assert.match(t2, /^blocks: 4$/m); assert.ok(t2.includes("David has a class at 8am."), "earlier text is never rewritten");
   // history edited: nothing is written
   fs.writeFileSync(f, fs.readFileSync(f, "utf8").replace("Pound class at 8am.", "Pound class at 9am."));
@@ -162,4 +162,16 @@ test("runNightly with a prefix digests a new agent's yesterday, skips an agent w
   assert.equal(fs.existsSync(path.join(root, digestRel(map, "2026-08-30", "hive-maple-juniper"))), false);
   const quiet = await runNightly({ root, writers: [], prefix: "hive-maple", ledger, today: "2026-08-30", open: async () => { throw new Error("no model may be woken"); } });
   assert.equal(quiet.written + quiet.appended + quiet.failed, 0);       // nothing new: nothing runs
+});
+
+test("typed lines: every item is one line that starts with its type, in the section order; long items are never wrapped; an unknown title becomes its own label", () => {
+  const { root, w } = mk(); w("2026-08-29", "a", "c.md", body(1));
+  const blocks = loadBlocks(root, writerDays(root, ["a"]).days[0].files);
+  const long = "David Markham-Jones views firearms as toys (similar to jetskis) for entertainment, provided the user is responsible, and says so at length " + "word ".repeat(40);
+  const r = renderDigest([{ title: "Preferences", items: [{ text: long, refs: [1] }] }, { title: "Open questions", items: [{ text: "Eye appointment.", refs: [2] }] }, { title: "Facts", items: [{ text: "Lives in Nashville.", refs: [1] }] }], blocks, { date: "2026-08-29", writer: "a", variant: "v", model: "m", generated: "x", input: "x" });
+  const items = r.markdown.split("\n").filter((l) => l.startsWith("- "));
+  assert.equal(items.length, 3);
+  assert.deepEqual(items.map((l) => l.split(":")[0]), ["- PREFERENCE", "- OPEN-QUESTIONS", "- FACT"]);
+  assert.ok(items[0].length > 300 && !items[0].includes("\n"), "a long item stays on one line");
+  assert.match(items[2], / \^003$/);
 });
