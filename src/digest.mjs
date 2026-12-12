@@ -213,8 +213,32 @@ export function loadPrompt(variant) {
   return fs.readFileSync(path.join(VARIANTS_DIR, "_common.md"), "utf8") + "\n" + fs.readFileSync(f, "utf8");
 }
 
-/** Digest one writer-day. Returns { ok, markdown?, stats?, calls, rejections }. Writes nothing. */
-export async function runDigest({ root, day, variant = DEFAULT_VARIANT, model, routerUrl, map = currentMap(), open = realOpen, maxChars = 150000, after = 0, now = new Date(), backoffMs = [5000, 20000], sleep = sleepMs }) {
+/**
+ * Digest one writer-day with a model or a chain of models: "strata-local=>role/cheap-worker" tries strata-local and, if it fails in any way, the next. A model
+ * that is not the last gets no retries or back-off (the next one is the retry); the last one is retried as usual. A model that failed as unavailable
+ * (connection, timeout, http) is put in `skipModels` (a Set the caller keeps for one pass) so the rest of the pass does not wait for it again.
+ * The digest's front matter names the model that actually wrote it; every failed attempt, with its model, is in `attempts`.
+ */
+export const parseModels = (m) => String(m ?? "").split("=>").map((x) => x.trim()).filter(Boolean);
+export async function runDigest(args) {
+  const chain = parseModels(args.model);
+  if (chain.length <= 1) return runDigestOne({ ...args, model: chain[0] ?? args.model });
+  const skip = args.skipModels ?? new Set(), attempts = [];
+  let last = null;
+  for (const [i, m] of chain.entries()) {
+    const isLast = i === chain.length - 1;
+    if (!isLast && skip.has(m)) continue;
+    const r = await runDigestOne({ ...args, model: m, ...(isLast ? {} : { backoffMs: [] }) });
+    attempts.push(...(r.attempts ?? []));
+    if (r.ok) return { ...r, attempts, usedModel: m };
+    last = r;
+    if (!isLast && ["connection", "timeout", "http"].includes(r.failure?.class)) skip.add(m);
+  }
+  return { ...last, attempts };
+}
+
+/** One model. Returns { ok, markdown?, stats?, calls, rejections }. Writes nothing. */
+async function runDigestOne({ root, day, variant = DEFAULT_VARIANT, model, routerUrl, map = currentMap(), open = realOpen, maxChars = 150000, after = 0, now = new Date(), backoffMs = [5000, 20000], sleep = sleepMs }) {
   const blocks = loadBlocks(root, day.files), system = loadPrompt(variant), res = { ok: false, calls: 0, rejections: [], attempts: [] };
   if (!blocks.length) return { ...res, ok: true, empty: true, markdown: null, stats: { blocks: 0 } };
   const talk = blocks.filter((b) => !b.noise && b.n > after), noise = blocks.filter((b) => b.noise && b.n > after).length, parts = [], chunks = chunkBlocks(talk, maxChars);
@@ -278,11 +302,11 @@ const stamp = (d) => d.toISOString().replace(/\.\d+Z$/, "Z");
  * never renumbered). If the already-digested blocks changed, write nothing and say so ({status: "changed-history"}).
  * Returns { status, rel, ... }: written | appended | unchanged | changed-history | failed. An all-noise day still gets a stub (one digest per transcript day).
  */
-export async function digestDay({ root, day, variant = DEFAULT_VARIANT, model, routerUrl, map = currentMap(), open = realOpen, now = new Date(), maxChars, backoffMs, sleep }) {
+export async function digestDay({ root, day, variant = DEFAULT_VARIANT, model, routerUrl, map = currentMap(), open = realOpen, now = new Date(), maxChars, backoffMs, sleep, skipModels }) {
   const rel = digestRel(map, day.date, day.writer), abs = path.join(root, rel), blocks = loadBlocks(root, day.files), input = inputHash(root, day.files);
   const base = { rel, input, variant, blocks: blocks.length };
   if (!fs.existsSync(abs)) {
-    const r = await runDigest({ root, day, variant, model, routerUrl, map, open, now, maxChars, backoffMs, sleep });
+    const r = await runDigest({ root, day, variant, model, routerUrl, map, open, now, maxChars, backoffMs, sleep, skipModels });
     if (!r.ok) return { ...base, status: "failed", error: r.error, rejections: r.rejections, failure: r.failure, attempts: r.attempts };
     const md = r.markdown ?? renderDigest([], blocks, { date: day.date, writer: day.writer, variant, model, generated: stamp(now), input, noise: r.stats?.noise ?? 0 }).markdown;
     fs.mkdirSync(path.dirname(abs), { recursive: true }); fs.writeFileSync(abs, md);
@@ -291,7 +315,7 @@ export async function digestDay({ root, day, variant = DEFAULT_VARIANT, model, r
   const old = fs.readFileSync(abs, "utf8"), n = Number(fmGet(old, "blocks") ?? 0), h = fmGet(old, "blocks_hash");
   if (blocks.length < n || blocksHash(blocks, n) !== h) return { ...base, status: "changed-history", digested: n };
   if (blocks.length === n) return { ...base, status: "unchanged" };
-  const r = await runDigest({ root, day, variant, model, routerUrl, map, open, now, maxChars, after: n, backoffMs, sleep });
+  const r = await runDigest({ root, day, variant, model, routerUrl, map, open, now, maxChars, after: n, backoffMs, sleep, skipModels });
   if (!r.ok) return { ...base, status: "failed", error: r.error, rejections: r.rejections, failure: r.failure, attempts: r.attempts };
   const lastSeq = Math.max(0, ...[...old.matchAll(/ \^(\d{3})\s*$/gm)].map((m) => Number(m[1])));
   let add = "";
@@ -310,9 +334,10 @@ export async function digestDay({ root, day, variant = DEFAULT_VARIANT, model, r
  * in place. A transcript whose digested history changed becomes an open Registry question (once) and is never touched. Returns counts.
  */
 export async function runNightly({ root, writers, prefix = "", ledger, today, variant = DEFAULT_VARIANT, model, routerUrl, map = currentMap(), open = realOpen, now = new Date(), failLog, backoffMs, sleep }) {
+  const skipModels = new Set();
   const { days, foreign } = writerDays(root, writers, { map, prefix }), out = { written: 0, appended: 0, unchanged: 0, changed: 0, failed: 0, foreign: foreign.length, failures: [] };
   for (const day of dueDays(root, days, ledger, { today })) {
-    const r = await digestDay({ root, day, variant, model, routerUrl, map, open, now, backoffMs, sleep });
+    const r = await digestDay({ root, day, variant, model, routerUrl, map, open, now, backoffMs, sleep, skipModels });
     // every failed attempt (also those a retry later cured) goes to the history; a day that stayed failed is also listed in the result
     appendFailures(failLog, (r.attempts ?? []).map((a) => ({ at: stamp(new Date()), writer: day.writer, day: day.date, final: r.status === "failed" && a === r.attempts.at(-1), ...a })));
     if (r.status === "failed") { out.failed++; out.failures.push({ writer: day.writer, day: day.date, class: r.failure?.class ?? "error", status: r.failure?.status, attempts: r.attempts?.length ?? 0, detail: r.failure?.detail ?? r.error, rejections: r.failure?.rejections }); continue; }
