@@ -219,6 +219,13 @@ export function loadPrompt(variant) {
  * (connection, timeout, http) is put in `skipModels` (a Set the caller keeps for one pass) so the rest of the pass does not wait for it again.
  * The digest's front matter names the model that actually wrote it; every failed attempt, with its model, is in `attempts`.
  */
+/**
+ * Circuit breaker for a chain's non-last models, kept in a small json file between passes: { "<model>": { until, since } }. A model that failed as unavailable
+ * is not tried again until `until` (default 15 minutes); the first try after that is the probe: if it works the entry is deleted, if not it is renewed.
+ * So a chain like "strata-local=>role/cheap-worker" costs one quick failed call per cooldown while the desktop is off, and nothing while it is known down.
+ */
+export function loadBreaker(file) { try { const j = JSON.parse(fs.readFileSync(file, "utf8")); return j && typeof j === "object" ? j : {}; } catch { return {}; } }
+export function saveBreaker(file, b) { try { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(b)); } catch { /* best effort */ } }
 export const parseModels = (m) => String(m ?? "").split("=>").map((x) => x.trim()).filter(Boolean);
 export async function runDigest(args) {
   const chain = parseModels(args.model);
@@ -310,7 +317,7 @@ export async function digestDay({ root, day, variant = DEFAULT_VARIANT, model, r
     if (!r.ok) return { ...base, status: "failed", error: r.error, rejections: r.rejections, failure: r.failure, attempts: r.attempts };
     const md = r.markdown ?? renderDigest([], blocks, { date: day.date, writer: day.writer, variant, model, generated: stamp(now), input, noise: r.stats?.noise ?? 0 }).markdown;
     fs.mkdirSync(path.dirname(abs), { recursive: true }); fs.writeFileSync(abs, md);
-    return { ...base, status: "written", items: r.stats?.items ?? 0, calls: r.calls, attempts: r.attempts };
+    return { ...base, status: "written", items: r.stats?.items ?? 0, calls: r.calls, attempts: r.attempts, usedModel: r.usedModel };
   }
   const old = fs.readFileSync(abs, "utf8"), n = Number(fmGet(old, "blocks") ?? 0), h = fmGet(old, "blocks_hash");
   if (blocks.length < n || blocksHash(blocks, n) !== h) return { ...base, status: "changed-history", digested: n };
@@ -326,20 +333,23 @@ export async function digestDay({ root, day, variant = DEFAULT_VARIANT, model, r
   let next = old.replace(/^blocks:.*$/m, `blocks: ${blocks.length}`).replace(/^blocks_hash:.*$/m, `blocks_hash: ${blocksHash(blocks, blocks.length)}`).replace(/^input:.*$/m, `input: ${input}`);
   next = next.replace(/\n*$/, "\n") + add;
   fs.writeFileSync(abs, next);
-  return { ...base, status: "appended", items: r.stats?.items ?? 0, calls: r.calls, attempts: r.attempts };
+  return { ...base, status: "appended", items: r.stats?.items ?? 0, calls: r.calls, attempts: r.attempts, usedModel: r.usedModel };
 }
 
 /**
  * One night's pass for this host's writers: the oldest and newest undigested day per writer (dueDays), each through digestDay. Updates `ledger`
  * in place. A transcript whose digested history changed becomes an open Registry question (once) and is never touched. Returns counts.
  */
-export async function runNightly({ root, writers, prefix = "", ledger, today, variant = DEFAULT_VARIANT, model, routerUrl, map = currentMap(), open = realOpen, now = new Date(), failLog, backoffMs, sleep }) {
-  const skipModels = new Set();
+export async function runNightly({ root, writers, prefix = "", ledger, today, variant = DEFAULT_VARIANT, model, routerUrl, map = currentMap(), open = realOpen, now = new Date(), failLog, backoffMs, sleep, breakerFile, breakerMs = 15 * 60e3 }) {
+  const nowMs = now.getTime(), breaker = breakerFile ? loadBreaker(breakerFile) : {}, skipModels = new Set(Object.entries(breaker).filter(([, v]) => Date.parse(v.until) > nowMs).map(([k]) => k));
+  const wasOpen = new Set(skipModels); let dirty = false;
   const { days, foreign } = writerDays(root, writers, { map, prefix }), out = { written: 0, appended: 0, unchanged: 0, changed: 0, failed: 0, foreign: foreign.length, failures: [] };
   for (const day of dueDays(root, days, ledger, { today })) {
     const r = await digestDay({ root, day, variant, model, routerUrl, map, open, now, backoffMs, sleep, skipModels });
     // every failed attempt (also those a retry later cured) goes to the history; a day that stayed failed is also listed in the result
     appendFailures(failLog, (r.attempts ?? []).map((a) => ({ at: stamp(new Date()), writer: day.writer, day: day.date, final: r.status === "failed" && a === r.attempts.at(-1), ...a })));
+    for (const m of skipModels) if (!wasOpen.has(m)) { wasOpen.add(m); breaker[m] = { until: new Date(nowMs + breakerMs).toISOString(), since: stamp(now) }; dirty = true; }
+    if (r.usedModel && breaker[r.usedModel]) { delete breaker[r.usedModel]; dirty = true; }
     if (r.status === "failed") { out.failed++; out.failures.push({ writer: day.writer, day: day.date, class: r.failure?.class ?? "error", status: r.failure?.status, attempts: r.attempts?.length ?? 0, detail: r.failure?.detail ?? r.error, rejections: r.failure?.rejections }); continue; }
     if (r.status === "changed-history") {
       out.changed++;
@@ -354,5 +364,6 @@ export async function runNightly({ root, writers, prefix = "", ledger, today, va
     ledger[`${day.date}|${day.writer}`] = { input: r.input, variant: r.variant, at: stamp(now) };
     out[r.status]++;
   }
+  if (dirty && breakerFile) saveBreaker(breakerFile, breaker);
   return out;
 }

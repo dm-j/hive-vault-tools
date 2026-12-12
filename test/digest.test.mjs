@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { parseModels, classifyError, isTransient, appendFailures, recentFailures, runNightly as runNight2, writerDays, dueDays, parseBlocks, loadBlocks, chunkBlocks, validateDigest, mergeSections, renderDigest, runDigest, inputHash, todayIn, digestRel, listVariants, loadPrompt } from "../src/digest.mjs";
+import { loadBreaker, parseModels, classifyError, isTransient, appendFailures, recentFailures, runNightly as runNight2, writerDays, dueDays, parseBlocks, loadBlocks, chunkBlocks, validateDigest, mergeSections, renderDigest, runDigest, inputHash, todayIn, digestRel, listVariants, loadPrompt } from "../src/digest.mjs";
 import { currentMap } from "../src/vault-map.mjs";
 
 const T = (who, ts, body, id) => `> **${who} — ${ts}**\n> ${body}\n\n^${id}\n\n`;
@@ -255,4 +255,22 @@ test("model chain: the first model that works writes the digest; a failed one is
   seen.length = 0;
   const none = await runDigest({ root, day, ...nap, model: "a=>b", open: open({ down: ["a", "b"] }) });
   assert.equal(none.ok, false); assert.equal(seen.filter((m) => m === "b").length, 3, "the last model is retried as usual"); assert.equal(none.failure.model, "b");
+});
+
+test("circuit breaker: a chain's down model is not tried again across passes until the cool-down ends; then one probe; success closes it", async () => {
+  const { root, w } = mk(); w("2026-08-27", "hive-maple-a", "c.md", body(1)); w("2026-08-28", "hive-maple-a", "c.md", body(2));
+  const breakerFile = path.join(root, "state", "digest-breaker.json"), seen = [];
+  let down = true;
+  const open = async ({ factory, model }) => { seen.push(model); if (model === "strata" && down) throw new Error("connect ECONNREFUSED"); const tools = {}; factory({ registerTool: (t) => (tools[t.name] = t) }); return { session: { messages: [], prompt: async () => { await tools.submit_digest.execute("i", { sections: [{ title: "Events", items: [{ text: "David has a class.", refs: [1] }] }] }); } }, dispose() {} }; };
+  const run = (nowIso, ledger = {}) => runNight2({ root, writers: [], prefix: "hive-maple", ledger, today: "2026-08-30", model: "strata=>cheap", breakerFile, now: new Date(nowIso), ...nap, open });
+  const r1 = await run("2026-08-30T03:00:00Z");
+  assert.equal(r1.written, 2); assert.deepEqual(seen, ["strata", "cheap", "cheap"], "strata tried once, then skipped for the second day of the same pass");
+  assert.ok(loadBreaker(breakerFile).strata, "the breaker is open");
+  fs.rmSync(path.join(root, currentMap().daily), { recursive: true, force: true }); seen.length = 0;
+  await run("2026-08-30T03:05:00Z");
+  assert.deepEqual(seen, ["cheap", "cheap"], "five minutes later strata is not tried at all");
+  fs.rmSync(path.join(root, currentMap().daily), { recursive: true, force: true }); seen.length = 0; down = false;
+  await run("2026-08-30T03:20:00Z");
+  assert.equal(seen[0], "strata", "after the cool-down one probe is made"); assert.equal(seen.filter((m) => m === "strata").length, 2, "it worked, so the next day uses it too");
+  assert.equal(loadBreaker(breakerFile).strata, undefined, "a successful probe closes the breaker");
 });
