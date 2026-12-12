@@ -65,11 +65,17 @@ if (cmd === "read") {
     let ledger = {}; const stateFile = process.env.DIGEST_STATE;
     if (stateFile) { try { ledger = JSON.parse(fs.readFileSync(stateFile, "utf8")); } catch { /* none yet */ } }
     const today = opt("--today") ?? D.todayIn(process.env.DIGEST_ZONE ?? "UTC");
-    const r = await D.runNightly({ root: rr, writers, prefix, ledger, today, variant: opt("--variant") ?? D.DEFAULT_VARIANT, model, routerUrl });
+    const failLog = process.env.DIGEST_FAILURES ?? (stateFile ? path.join(path.dirname(stateFile), "digest-failures.jsonl") : undefined);
+    const r = await D.runNightly({ root: rr, writers, prefix, ledger, today, variant: opt("--variant") ?? D.DEFAULT_VARIANT, model, routerUrl, failLog });
     if (stateFile) fs.writeFileSync(stateFile, JSON.stringify(ledger));
     out({ today, ...r });
     if (r.failed) process.exit(1);
-  } else { process.stderr.write("usage: cli.mjs digest due|run|compare|now\n"); process.exit(64); }
+  } else if (sub === "failures") {
+    // The failure history the nightly job and `now` keep (one line per failed attempt). --hours N (default 24). Prints a list, newest last.
+    const file = process.env.DIGEST_FAILURES ?? (process.env.DIGEST_STATE ? path.join(path.dirname(process.env.DIGEST_STATE), "digest-failures.jsonl") : "/nonexistent");
+    const rows = D.recentFailures(file, Number(opt("--hours") ?? 24) * 3600e3);
+    out({ file, hours: Number(opt("--hours") ?? 24), count: rows.length, final: rows.filter((r) => r.final).length, failures: rows });
+  } else { process.stderr.write("usage: cli.mjs digest due|run|compare|now|failures\n"); process.exit(64); }
 } else if (cmd === "ask") {
   const { runAsk } = await import("./briefing/brief.mjs");
   const opt = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : undefined; };

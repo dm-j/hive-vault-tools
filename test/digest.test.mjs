@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { writerDays, dueDays, parseBlocks, loadBlocks, chunkBlocks, validateDigest, mergeSections, renderDigest, runDigest, inputHash, todayIn, digestRel, listVariants, loadPrompt } from "../src/digest.mjs";
+import { classifyError, isTransient, appendFailures, recentFailures, runNightly as runNight2, writerDays, dueDays, parseBlocks, loadBlocks, chunkBlocks, validateDigest, mergeSections, renderDigest, runDigest, inputHash, todayIn, digestRel, listVariants, loadPrompt } from "../src/digest.mjs";
 import { currentMap } from "../src/vault-map.mjs";
 
 const T = (who, ts, body, id) => `> **${who} — ${ts}**\n> ${body}\n\n^${id}\n\n`;
@@ -64,7 +64,8 @@ test("runDigest: the tool rejects bad refs and refs outside the chunk; an accept
   const { root, w } = mk(); w("2026-08-29", "a", "c.md", body(1));
   const day = writerDays(root, ["a"]).days[0], seen = [];
   const open = (answer) => async ({ factory, systemPrompt }) => { const tools = {}; factory({ registerTool: (t) => (tools[t.name] = t) }); seen.push(systemPrompt); return { session: { prompt: async (m) => { seen.push(m); await tools.submit_digest.execute("i", { sections: answer }); } }, dispose() {} }; };
-  await assert.rejects(() => runDigest({ root, day, open: open([{ title: "T", items: [{ text: "x", refs: [7] }] }]) }), /not a block you were shown/);
+  const bad = await runDigest({ root, day, open: open([{ title: "T", items: [{ text: "x", refs: [7] }] }]) });
+  assert.equal(bad.ok, false); assert.equal(bad.failure.class, "rejected"); assert.match(bad.failure.detail, /not a block you were shown/);
   const r = await runDigest({ root, day, variant: "chronicle", open: open([{ title: "Timeline", items: [{ text: "00:05 David has a class at 8am.", refs: [1] }] }]) });
   assert.equal(r.ok, true); assert.match(r.markdown, /^- TIMELINE: 00:05 David has a class/m); assert.doesNotMatch(r.markdown, /^#{2,} /m, "no section headers in a digest"); assert.match(seen.at(-2), /CHRONICLE/); assert.match(seen.at(-1), /#1 David 00:05/);
   assert.deepEqual(listVariants(), ["actionable", "chronicle", "eventlog", "memory", "minutes", "topics"]);
@@ -174,4 +175,64 @@ test("typed lines: every item is one line that starts with its type, in the sect
   assert.deepEqual(items.map((l) => l.split(":")[0]), ["- PREFERENCE", "- OPEN-QUESTIONS", "- FACT"]);
   assert.ok(items[0].length > 300 && !items[0].includes("\n"), "a long item stays on one line");
   assert.match(items[2], / \^003$/);
+});
+
+// ---- failure logging -------------------------------------------------------------------------------------------------------
+const fake = (turn) => async ({ factory }) => { const tools = {}; factory({ registerTool: (t) => (tools[t.name] = t) }); const msgs = []; return { session: { messages: msgs, prompt: async () => { await turn(tools, msgs); } }, dispose() {} }; };
+const nap = { backoffMs: [1, 1], sleep: async () => {} };
+const setup = () => { const { root, w } = mk(); w("2026-08-29", "a", "c.md", body(1)); return { root, day: writerDays(root, ["a"]).days[0] }; };
+
+test("failure classes: timeout, connection, http (with status), error; transient ones are retried", () => {
+  assert.equal(classifyError(new Error("Request timed out")).class, "timeout");
+  assert.equal(classifyError(new Error("getaddrinfo EAI_AGAIN prefixrouter")).class, "connection");
+  assert.equal(classifyError(new Error("fetch failed")).class, "connection");
+  const h = classifyError(new Error("502 Bad Gateway: upstream")); assert.equal(h.class, "http"); assert.equal(h.status, 502);
+  assert.equal(classifyError(new Error("surprise")).class, "error");
+  assert.equal(isTransient(h), true); assert.equal(isTransient({ class: "http", status: 400 }), false); assert.equal(isTransient({ class: "rejected" }), false); assert.equal(isTransient({ class: "no-submission" }), false);
+  assert.ok(classifyError(new Error("x ".repeat(500))).detail.length <= 160, "details are clipped");
+});
+
+test("no-submission: the model answered but never called submit_digest: one call, no retry, the class and the sizes are recorded (no text)", async () => {
+  const { root, day } = setup(); let calls = 0;
+  const r = await runDigest({ root, day, ...nap, open: fake(async (_t, msgs) => { calls++; msgs.push({ role: "assistant", stopReason: "stop", content: [{ type: "text", text: "Here is a summary: SECRET-WORDS" }] }); }) });
+  assert.equal(r.ok, false); assert.equal(calls, 1); assert.equal(r.failure.class, "no-submission"); assert.match(r.failure.detail, /\(\d+ chars, 0 tool call/);
+  assert.ok(!JSON.stringify(r).includes("SECRET-WORDS"), "the model's words are not kept");
+});
+
+test("a provider error shown only in the session (stopReason error) is classified; a transient one is retried then succeeds, and the attempt is recorded", async () => {
+  const { root, day } = setup(); let n = 0;
+  const r = await runDigest({ root, day, ...nap, open: fake(async (tools, msgs) => {
+    if (++n === 1) { msgs.push({ role: "assistant", stopReason: "error", errorMessage: "502 Bad Gateway", content: [] }); return; }
+    await tools.submit_digest.execute("i", { sections: [{ title: "Events", items: [{ text: "David has a class.", refs: [1] }] }] });
+  }) });
+  assert.equal(r.ok, true); assert.equal(n, 2); assert.equal(r.attempts.length, 1); assert.equal(r.attempts[0].class, "http"); assert.equal(r.attempts[0].status, 502); assert.equal(r.attempts[0].attempt, 1);
+});
+
+test("a thrown connection error is retried to the limit, then fails with the class; a rejected answer is not retried", async () => {
+  const { root, day } = setup(); let n = 0;
+  const r = await runDigest({ root, day, ...nap, open: async () => { n++; throw new Error("connect ECONNREFUSED 10.0.0.1:8787"); } });
+  assert.equal(r.ok, false); assert.equal(n, 3); assert.equal(r.failure.class, "connection"); assert.equal(r.attempts.length, 3);
+  let m = 0;
+  const r2 = await runDigest({ root, day, ...nap, open: fake(async (tools) => { m++; try { await tools.submit_digest.execute("i", { sections: [{ title: "T", items: [{ text: "x", refs: [9] }] }] }); } catch { /* the model sees the rejection */ } }) });
+  assert.equal(m, 1); assert.equal(r2.failure.class, "rejected"); assert.ok(r2.failure.rejections.length >= 1);
+});
+
+test("runNightly lists the failures (day, writer, class, attempts), keeps a history file, and a day that failed is not in the ledger", async () => {
+  const { root, w } = mk(); w("2026-08-29", "hive-maple-a", "c.md", body(1));
+  const failLog = path.join(root, "state", "digest-failures.jsonl"), ledger = {};
+  const r = await runNight2({ root, writers: [], prefix: "hive-maple", ledger, today: "2026-08-30", failLog, ...nap, open: fake(async (_t, msgs) => { msgs.push({ role: "assistant", stopReason: "stop", content: [] }); }) });
+  assert.equal(r.failed, 1); assert.equal(r.failures.length, 1);
+  assert.deepEqual([r.failures[0].writer, r.failures[0].day, r.failures[0].class, r.failures[0].attempts], ["hive-maple-a", "2026-08-29", "no-submission", 1]);
+  assert.deepEqual(ledger, {});
+  const rows = recentFailures(failLog, 3600e3);
+  assert.equal(rows.length, 1); assert.equal(rows[0].final, true); assert.equal(rows[0].class, "no-submission"); assert.equal(rows[0].writer, "hive-maple-a");
+  assert.equal(recentFailures(failLog, 1, Date.now() + 10_000).length, 0, "old rows are not 'recent'");
+});
+
+test("the failure history rotates once at 64 KB and never throws", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fl-")), f = path.join(dir, "digest-failures.jsonl");
+  const row = { at: new Date().toISOString(), class: "x", detail: "y".repeat(1000) };
+  for (let i = 0; i < 80; i++) appendFailures(f, [row]);
+  assert.ok(fs.existsSync(f + ".1")); assert.ok(fs.statSync(f).size < 70 * 1024);
+  assert.doesNotThrow(() => appendFailures("/proc/nope/x/y.jsonl", [row]));
 });
