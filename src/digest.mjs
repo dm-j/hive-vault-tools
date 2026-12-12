@@ -144,7 +144,12 @@ export function mergeSections(parts) {
 
 export const blocksHash = (blocks, n) => sha(blocks.slice(0, n).map((b) => b.id + "\0" + b.body).join("\n")).slice(0, 16);
 const link = (b) => `[[${b.file}#^${b.id}]]`;
-export function renderDigest(sections, blocks, meta, { seqStart = 1, heading = 2 } = {}) {
+// A digest line carries its own type: "- PREFERENCE: <one claim> <citations> ^007". No section headers: a header can sit many lines away from the item it
+// describes, and a line that has to be read under its header is not a self-contained unit for search (Thunderdome, 2026-12: same answer quality, ~40% fewer
+// search calls when the type of information precedes the line). Each item is ONE line in the file, however long: never wrap it.
+const LABELS = { summary: "SUMMARY", decisions: "DECISION", actions: "ACTION", open: "OPEN", preferences: "PREFERENCE", facts: "FACT", corrections: "CORRECTION", events: "EVENT" };
+export const labelOf = (title) => LABELS[String(title).trim().toLowerCase()] ?? (String(title).trim().toUpperCase().replace(/[^A-Z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "ITEM");
+export function renderDigest(sections, blocks, meta, { seqStart = 1 } = {}) {
   const byN = new Map(blocks.map((b) => [b.n, b]));
   const cited = new Set(sections.flatMap((s) => s.items.flatMap((i) => i.refs)));
   const fm = ["---", "kind: digest", "level: day", `date: ${meta.date}`, `writer: ${meta.writer}`, `variant: ${meta.variant}`, `model: ${JSON.stringify(meta.model ?? "")}`,
@@ -152,10 +157,10 @@ export function renderDigest(sections, blocks, meta, { seqStart = 1, heading = 2
   const body = [`# Digest ${meta.date} ${meta.writer}`, ""];
   let seq = seqStart - 1;                                          // every item gets a block id (^001, ^002, ...: the original digester form) so a digest line can itself be cited
   for (const s of sections) {
-    body.push(`${"#".repeat(heading)} ${s.title}`, "");
-    for (const it of s.items) body.push(`- ${it.text.trim().replace(/\s+/g, " ")} ${[...new Set(it.refs)].sort((a, b) => a - b).map((n) => link(byN.get(n))).join(" ")} ^${String(++seq).padStart(3, "0")}`);
-    body.push("");
+    const label = labelOf(s.title);
+    for (const it of s.items) body.push(`- ${label}: ${it.text.trim().replace(/\s+/g, " ")} ${[...new Set(it.refs)].sort((a, b) => a - b).map((n) => link(byN.get(n))).join(" ")} ^${String(++seq).padStart(3, "0")}`);
   }
+  body.push("");
   if (!sections.length) body.push("Nothing worth keeping.", "");
   return { markdown: fm.join("\n") + "\n" + body.join("\n"), stats: { noise: meta.noise ?? 0, sections: sections.length, items: sections.reduce((n, s) => n + s.items.length, 0), blocks: blocks.length, blocksCited: cited.size, words: body.join(" ").split(/\s+/).length } };
 }
@@ -234,8 +239,8 @@ export async function digestDay({ root, day, variant = DEFAULT_VARIANT, model, r
   const lastSeq = Math.max(0, ...[...old.matchAll(/ \^(\d{3})\s*$/gm)].map((m) => Number(m[1])));
   let add = "";
   if (r.markdown) {
-    const fresh = renderDigest(r.sections, blocks, { date: day.date, writer: day.writer, variant, model, generated: stamp(now), input, noise: r.stats.noise }, { seqStart: lastSeq + 1, heading: 3 });
-    add = `\n## Late arrivals (${stamp(now)}, blocks ${n + 1} to ${blocks.length})\n\n` + fresh.markdown.split(/\n(?=### )/).slice(1).join("\n");
+    const fresh = renderDigest(r.sections, blocks, { date: day.date, writer: day.writer, variant, model, generated: stamp(now), input, noise: r.stats.noise }, { seqStart: lastSeq + 1 });
+    add = `\n## Late arrivals (${stamp(now)}, blocks ${n + 1} to ${blocks.length})\n\n` + fresh.markdown.split("\n").filter((l) => l.startsWith("- ")).join("\n") + "\n";
   } else add = `\n## Late arrivals (${stamp(now)}, blocks ${n + 1} to ${blocks.length})\n\nNothing worth keeping.\n`;
   let next = old.replace(/^blocks:.*$/m, `blocks: ${blocks.length}`).replace(/^blocks_hash:.*$/m, `blocks_hash: ${blocksHash(blocks, blocks.length)}`).replace(/^input:.*$/m, `input: ${input}`);
   next = next.replace(/\n*$/, "\n") + add;
