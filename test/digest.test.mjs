@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { classifyError, isTransient, appendFailures, recentFailures, runNightly as runNight2, writerDays, dueDays, parseBlocks, loadBlocks, chunkBlocks, validateDigest, mergeSections, renderDigest, runDigest, inputHash, todayIn, digestRel, listVariants, loadPrompt } from "../src/digest.mjs";
+import { parseModels, classifyError, isTransient, appendFailures, recentFailures, runNightly as runNight2, writerDays, dueDays, parseBlocks, loadBlocks, chunkBlocks, validateDigest, mergeSections, renderDigest, runDigest, inputHash, todayIn, digestRel, listVariants, loadPrompt } from "../src/digest.mjs";
 import { currentMap } from "../src/vault-map.mjs";
 
 const T = (who, ts, body, id) => `> **${who} — ${ts}**\n> ${body}\n\n^${id}\n\n`;
@@ -235,4 +235,24 @@ test("the failure history rotates once at 64 KB and never throws", () => {
   for (let i = 0; i < 80; i++) appendFailures(f, [row]);
   assert.ok(fs.existsSync(f + ".1")); assert.ok(fs.statSync(f).size < 70 * 1024);
   assert.doesNotThrow(() => appendFailures("/proc/nope/x/y.jsonl", [row]));
+});
+
+test("model chain: the first model that works writes the digest; a failed one is not retried and is remembered for the pass; the last is retried; the front matter names the writer", async () => {
+  const { root, day } = setup(); const seen = [];
+  const open = ({ down }) => async ({ factory, model }) => { seen.push(model); if (down.includes(model)) throw new Error("connect ECONNREFUSED"); const tools = {}; factory({ registerTool: (t) => (tools[t.name] = t) }); return { session: { messages: [], prompt: async () => { await tools.submit_digest.execute("i", { sections: [{ title: "Events", items: [{ text: "David has a class.", refs: [1] }] }] }); } }, dispose() {} }; };
+  assert.deepEqual(parseModels(" strata-local => role/cheap-worker "), ["strata-local", "role/cheap-worker"]);
+  const skipModels = new Set();
+  const r = await runDigest({ root, day, ...nap, model: "strata-local=>role/cheap-worker", skipModels, open: open({ down: ["strata-local"] }) });
+  assert.equal(r.ok, true); assert.equal(r.usedModel, "role/cheap-worker"); assert.match(r.markdown, /model: "role\/cheap-worker"/);
+  assert.deepEqual(seen, ["strata-local", "role/cheap-worker"], "the failed first model got one try, no back-off retries");
+  assert.equal(r.attempts.length, 1); assert.equal(r.attempts[0].model, "strata-local"); assert.equal(r.attempts[0].class, "connection");
+  seen.length = 0;
+  await runDigest({ root, day, ...nap, model: "strata-local=>role/cheap-worker", skipModels, open: open({ down: ["strata-local"] }) });
+  assert.deepEqual(seen, ["role/cheap-worker"], "a model known to be down is skipped for the rest of the pass");
+  seen.length = 0;
+  const up = await runDigest({ root, day, ...nap, model: "strata-local=>role/cheap-worker", open: open({ down: [] }) });
+  assert.equal(up.usedModel, "strata-local"); assert.deepEqual(seen, ["strata-local"]); assert.equal(up.attempts.length, 0);
+  seen.length = 0;
+  const none = await runDigest({ root, day, ...nap, model: "a=>b", open: open({ down: ["a", "b"] }) });
+  assert.equal(none.ok, false); assert.equal(seen.filter((m) => m === "b").length, 3, "the last model is retried as usual"); assert.equal(none.failure.model, "b");
 });

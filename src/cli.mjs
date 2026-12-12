@@ -37,7 +37,7 @@ if (cmd === "read") {
   const prefix = process.env.DIGEST_PREFIX ?? "";
   if (!writers.length && !prefix) { process.stderr.write("DIGEST_WRITERS (the writer ids of the agents on THIS host) or DIGEST_PREFIX (this host and tenant, e.g. hive-maple) is required: a host digests only its own\n"); process.exit(64); }
   const { days, foreign } = D.writerDays(rr, writers, { prefix });
-  const model = process.env.MANAGER_MODEL ?? "role/cheap-worker", routerUrl = process.env.ROUTER_URL ?? "http://prefixrouter:8787";
+  const model = process.env.DIGEST_MODEL || (process.env.MANAGER_MODEL ?? "role/cheap-worker"), routerUrl = process.env.ROUTER_URL ?? "http://prefixrouter:8787";   // DIGEST_MODEL may be a chain: "a=>b"
   if (sub === "due") {
     let ledger = {}; try { ledger = JSON.parse(fs.readFileSync(process.env.DIGEST_STATE ?? "/nonexistent", "utf8")); } catch { /* none */ }
     out({ writers, prefix, foreignWritersIgnored: foreign, due: D.dueDays(rr, days, ledger, { today: opt("--today") ?? D.todayIn(process.env.DIGEST_ZONE ?? "UTC") }).map((d) => ({ date: d.date, writer: d.writer, files: d.files.length })) });
