@@ -41,3 +41,9 @@ proves nothing. Always say which index you mean: `docker exec search qmd --index
 ## Ignored by default
 the transcripts, inbox and archive folders from the roles map (defaults `Journal/Transcripts/**`, `00-Inbox/**`, `Knowledge/_Archive/**`), `.obsidian/**`, `**/original.*` (override with
 `QMD_IGNORE`, comma-separated).
+
+## Transcripts on a debounce (opt-in, `QMD_TRANSCRIPTS=1`)
+
+Off by default. When on, each update cycle first mirrors every transcript file that has **not changed for `QMD_TRANSCRIPT_QUIET_S` seconds (default 300)** into `/cache/stable-transcripts` (same vault-relative path, mtime kept, copied through a `.part` file), and qmd gets a second collection, `transcripts`, over that mirror. A file that is still being written is never indexed half-way; a file that keeps growing is re-indexed once per quiet spell; a deleted source disappears from the mirror and the index. The vault stays read-only and the mirror is rebuildable. To search it, give the seeker/API `QMD_COLLECTIONS=vault,transcripts` (the transcripts folder is then no longer excluded from results).
+
+Not changed on purpose: the briefing validator still rejects a citation of a raw transcript ("cite the digest or knowledge page instead"), so a briefer that finds a transcript hit must cite the digest that cites it. Whether briefers may cite transcript blocks directly is a policy decision (see `docs/manager-and-seeker.md`, "Transcripts are still excluded"). CPU embedding is slow (the spare took a while for 12 chunks); a transcript backlog will take time to embed.

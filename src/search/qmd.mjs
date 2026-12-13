@@ -24,7 +24,7 @@ export function buildSearches(query, keywords) {
 }
 
 export class QmdSearch {
-  constructor({ url, vault, collections = ["vault"], exclude = [prefixOf(currentMap(), "transcripts")], timeoutMs = 5000, fetchImpl = fetch, breaker }) {
+  constructor({ url, vault, collections = ["vault"], exclude = collections.includes("transcripts") ? [] : [prefixOf(currentMap(), "transcripts")], timeoutMs = 5000, fetchImpl = fetch, breaker }) {
     Object.assign(this, { url: url.replace(/\/+$/, ""), vault, collections, exclude, timeoutMs, fetch: fetchImpl });
     this.breaker = breaker ?? new CircuitBreaker({ failureThreshold: 2, openMs: 15_000, maxOpenMs: 120_000 });
     this.stats = { qmd: 0, fallback: 0 };
