@@ -58,7 +58,7 @@ export function createApi({ vault, searcher, brief, ask, maxConcurrent = 2, log 
         try {
           const r = await brief({ turns: b.turns, briefings: b.briefings ?? "", hint: b.hint, format: b.format }, { vault, searcher });
           if (!r.ok) state.failed++;
-          log({ route: "brief", ok: r.ok, toolCalls: r.toolCalls, submits: r.submits, ms: now() - t0 });
+          log({ route: "brief", ok: r.ok, toolCalls: r.toolCalls, submits: r.submits, ms: now() - t0, rejectedRules: r.rejectedRules });
           return send(res, r.ok ? 200 : 422, r);
         } finally { state.active--; }
       }

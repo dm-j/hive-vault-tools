@@ -10,7 +10,7 @@ import { Type } from "typebox";
 import { Vault } from "../vault.mjs";
 import { currentMap, prefixOf } from "../vault-map.mjs";
 import { QmdSearch } from "../search/qmd.mjs";
-import { validateBriefing, renderBriefing, validateAnswer, renderAnswer, ASK_DETAIL } from "./validate.mjs";
+import { validateBriefing, renderBriefing, validateAnswer, renderAnswer, ASK_DETAIL, ruleCounts } from "./validate.mjs";
 import { createInferenceTap } from "./debug-tap.mjs";
 
 const text = (t) => ({ content: [{ type: "text", text: t }], details: {} });
@@ -197,7 +197,7 @@ export async function runBriefing(request, opts = {}) {
     fs.rmSync(agentDir, { recursive: true, force: true });
   }
   // metadata only: never log content (see vault-conventions section 10)
-  const meta = { ok: !!state.accepted, toolCalls: state.toolCalls, submits: state.submits, ms: Date.now() - started, model: modelId, search: searcher.stats };
+  const meta = { ok: !!state.accepted, toolCalls: state.toolCalls, submits: state.submits, ms: Date.now() - started, model: modelId, search: searcher.stats, rejectedRules: ruleCounts(rejections) };
   if (!state.accepted) return { ...meta, error: ask ? "no accepted answer" : "no accepted briefing", lastRejection, rejections };
   if (ask) return { ...meta, detail: ask.detail, found: !state.accepted.not_found, structured: state.accepted, markdown: renderAnswer(state.accepted) };
   return { ...meta, structured: state.accepted, markdown: renderBriefing(state.accepted) };

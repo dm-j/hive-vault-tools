@@ -129,3 +129,26 @@ test("answers: shape follows detail; every claim tagged and cited; a not_found s
   assert.equal(renderAnswer({ answer: "A. (CERTAIN) [[X]]", bullets: ["B. (CERTAIN) [[X]]"] }), "A. (CERTAIN) [[X]]\n\n- B. (CERTAIN) [[X]]");
   assert.equal(renderAnswer({ not_found: "Nothing." }), "Nothing.");
 });
+
+test("ruleOf and ruleCounts: stable codes for rejected drafts, never the draft text", async () => {
+  const { ruleOf, ruleCounts } = await import("../src/briefing/validate.mjs");
+  const cases = {
+    'primary paragraph: speaks as a participant ("you"); write neutral third-person notes': "voice",
+    'primary paragraph: commentary ("notably"); state the fact': "commentary",
+    'primary paragraph: narrates the lookup ("the vault"); state the fact itself': "narration",
+    "primary paragraph: 92 words, limit 80": "too-long",
+    "primary paragraph: no wikilink citation": "no-citation",
+    'primary paragraph: uncited sentence: "He went to the shop and"': "uncited-sentence",
+    'primary paragraph: each sentence needs exactly one confidence tag (CERTAIN/SPECULATIVE/DOUBTFUL/UNCERTAIN), found 0: "x"': "tag-count",
+    "primary paragraph: [[Nope]] does not resolve (no such note)": "link-unresolved",
+    "secondary bullet 2: [[A]] is superseded; cite the current note, or tag the statement UNCERTAIN": "cites-inactive",
+    "secondary bullet 1: a bullet is one curt sentence; split it or cut it": "bullet-too-long",
+    "primary paragraph: mostly restates the conversation/briefings already given; say only what is new": "restates",
+    "secondary: 7 bullets, limit 5": "too-many-bullets",
+  };
+  for (const [err, code] of Object.entries(cases)) assert.equal(ruleOf(err), code, err);
+  assert.equal(ruleOf("something new"), "other");
+  const counts = ruleCounts(['REJECTED:\n- primary paragraph: no wikilink citation\n- primary paragraph: uncited sentence: "secret words here"', "REJECTED:\n- primary paragraph: no wikilink citation"]);
+  assert.deepEqual(counts, { "no-citation": 2, "uncited-sentence": 1 });
+  assert.ok(!JSON.stringify(counts).includes("secret"));
+});

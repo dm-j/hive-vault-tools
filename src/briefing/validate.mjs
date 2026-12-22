@@ -43,6 +43,32 @@ export function sentences(text) {
   return text.trim().split(new RegExp(`(?<=[.!?]${deco})\\s+(?=[A-Z0-9"“])`)).filter((s) => s.trim());
 }
 
+/**
+ * A stable code for one validator error line, so the Seeker can log WHICH rules reject drafts (counts only: the error text can quote the
+ * draft, which is conversation-derived and must never reach a log).
+ */
+export function ruleOf(error) {
+  const e = String(error);
+  const rules = [
+    [/speaks as a participant/, "voice"], [/commentary \(/, "commentary"], [/narrates the lookup/, "narration"], [/closing remark/, "closer"],
+    [/words, limit/, "too-long"], [/no wikilink citation/, "no-citation"], [/uncited sentence/, "uncited-sentence"],
+    [/confidence tag/, "tag-count"], [/does not resolve/, "link-unresolved"], [/cites a raw transcript|is a raw transcript/, "cites-transcript"],
+    [/points into the Inbox/, "cites-inbox"], [/ is (?!one curt)[a-z]+; cite the current note/, "cites-inactive"],
+    [/one curt sentence/, "bullet-too-long"], [/mostly restates/, "restates"], [/single paragraph/, "multi-paragraph"],
+    [/already cited above/, "see-also-duplicate"], [/see_also/, "see-also"], [/bullets?,? limit|bullets, limit|: \d+ bullets/, "too-many-bullets"],
+    [/: empty|no bullets/, "empty"], [/without a primary/, "no-primary"],
+  ];
+  for (const [re, code] of rules) if (re.test(e)) return code;
+  return "other";
+}
+
+/** Counts per rule over the "REJECTED:\n- error\n- error" texts the submit tool returned. */
+export function ruleCounts(rejectionTexts) {
+  const out = {};
+  for (const t of rejectionTexts) for (const line of String(t).split("\n")) if (line.startsWith("- ")) { const r = ruleOf(line.slice(2)); out[r] = (out[r] ?? 0) + 1; }
+  return out;
+}
+
 export function validateBriefing(draft, { vault, context = "", format = {}, map = currentMap() }) {
   const F = { ...DEFAULT_FORMAT, ...format };
   const errors = [];
