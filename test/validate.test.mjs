@@ -102,6 +102,15 @@ test("bullets are single sentences; narrating the lookup is rejected", () => {
   assert.match(two, /one curt sentence/);
   const nar = validateBriefing({ primary: { paragraph: ok("The vault's page on Chen holds the details. [[Chen#^a1]]") } }, { vault: v }).errors.join("\n");
   assert.match(nar, /narrates the lookup/);
+  for (const t of ["The note says the scan is at 09:40.", "According to the vault, the scan is at 09:40.", "This note records the scan time."]) {
+    const e = validateBriefing({ primary: { paragraph: ok(`${t} [[Chen#^a1]]`) } }, { vault: v }).errors.join("\n");
+    assert.match(e, /narrates the lookup/, t);
+  }
+  // The vault, a note or a page can be what the conversation is ABOUT: stating that is not narrating the lookup.
+  for (const t of ["The vault is synced between the server and the desktop by Syncthing.", "The vault's Daily folder has one note per day.","Each note in the vault has a block id.", "The Hive page is served over the tailnet."]) {
+    const e = validateBriefing({ primary: { paragraph: ok(`${t} [[Chen#^a1]]`) } }, { vault: v }).errors.join("\n");
+    assert.doesNotMatch(e, /narrates the lookup/, t);
+  }
 });
 
 import { validateAnswer, renderAnswer } from "../src/briefing/validate.mjs";

@@ -13,8 +13,9 @@ const wc = (s) => words(s).length;
 
 // "Fetch, don't comment": no analysis, significance or advice; no sign-offs.
 const COMMENTARY = /\b(this suggests|suggests that|reinforces|worth noting|notably|importantly|highlights|underscores|this means|which implies|it is significant|significantly)\b/i;
-// Narrating the lookup instead of stating the fact.
-const NARRATION = /\b(the vault|vault's|this note|the note says|the page on|holds the|according to the vault)\b/i;
+// Narrating the lookup instead of stating the fact: the vault, a note or a page as the SOURCE reporting something ("the note says", "the vault's
+// page on Chen holds"), or "according to the vault". The words alone are not rejected: the vault can be the topic ("The vault is synced by Syncthing").
+const NARRATION = /\b(?:(?:the|this) (?:vault|note|page)(?:'s [a-z ]{1,30})?|the page on [^.,;]{1,40}) (?:says|states|holds|contains|records|mentions|notes|shows|lists|describes)\b|\baccording to (?:the|this) (?:vault|note|page)\b/i;
 const CLOSER = /\b(let me know|no further (action|vault)|hope this helps|anything else|further assistance)\b/i;
 
 // The briefer reports to the requester; it must not talk to, or as, anyone in the conversation.
