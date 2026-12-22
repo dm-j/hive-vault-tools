@@ -307,3 +307,33 @@ test("subjects: a label on a message is kept on its header, cleaned to one short
   assert.ok(blocks[2].subject.length <= 100 && !/[*\n]/.test(blocks[2].subject) && blocks[2].subject.startsWith("Bold multi line"));
   assert.equal(blocks[3].subject, undefined);
 });
+
+test("reloadConfig: a changed config file is picked up, a bad one never replaces a working one", async () => {
+  const { reloadConfig } = await import("../src/transcript/sidecar.mjs");
+  const w = world();
+  const file = path.join(w.cfg.stateDir, "config.json");
+  const raw = { sessionsDir: w.cfg.sessionsDir, vaultRoot: w.cfg.vaultRoot, stateDir: w.cfg.stateDir, timezone: "America/Chicago", groups: [{ id: "ag-lumen", writer: "lumen", agentName: "Lumen" }] };
+  fs.writeFileSync(file, JSON.stringify(raw));
+  let seen = { cfg: validateConfig(raw), mtimeMs: fs.statSync(file).mtimeMs };
+
+  let r = reloadConfig(file, seen);                                  // untouched: nothing happens
+  assert.equal(r.changed, false); assert.equal(r.error, undefined);
+
+  const more = { ...raw, groups: [...raw.groups, { id: "ag-second", writer: "second", agentName: "Second" }] };
+  fs.writeFileSync(file, JSON.stringify(more)); fs.utimesSync(file, new Date(), new Date(Date.now() + 5000));
+  r = reloadConfig(file, seen);                                      // a new agent: picked up
+  assert.equal(r.changed, true); assert.equal(r.cfg.groups.length, 2);
+  assert.notEqual(targetOf(r.cfg), targetOf(seen.cfg));              // so the cursors start over, as at start-up
+  seen = r;
+
+  fs.writeFileSync(file, "{ not json"); fs.utimesSync(file, new Date(), new Date(Date.now() + 10000));
+  r = reloadConfig(file, seen);                                      // bad file: old config kept, reported once
+  assert.equal(r.changed, false); assert.equal(r.cfg.groups.length, 2); assert.ok(r.error);
+  seen = r;
+  r = reloadConfig(file, seen);
+  assert.equal(r.error, undefined);                                  // not reported again until the file changes
+
+  fs.rmSync(file);                                                   // file gone: old config kept
+  r = reloadConfig(file, seen);
+  assert.equal(r.changed, false); assert.equal(r.cfg.groups.length, 2); assert.match(r.error, /stat/);
+});

@@ -252,6 +252,23 @@ export function targetOf(cfg) {
   return `v3|${cfg.transcriptsDir}|${cfg.idPrefix ?? ""}|${cfg.groups.map((g) => g.writer).sort().join(",")}`;
 }
 
+/**
+ * Re-read the config file when it has changed since `prev.mtimeMs`, so a new agent or conversation declared by an apply is picked up without a
+ * restart. Returns {cfg, mtimeMs, changed, error}. A file that cannot be read or fails validation NEVER replaces a working config: the old one
+ * is kept and `error` says why (message only, never file content).
+ */
+export function reloadConfig(configPath, prev) {
+  let st;
+  try { st = fs.statSync(configPath); } catch (e) { return { cfg: prev.cfg, mtimeMs: prev.mtimeMs, changed: false, error: `stat: ${e.code ?? "error"}` }; }
+  if (st.mtimeMs === prev.mtimeMs) return { cfg: prev.cfg, mtimeMs: prev.mtimeMs, changed: false };
+  try {
+    const cfg = validateConfig(JSON.parse(fs.readFileSync(configPath, "utf8")));
+    return { cfg, mtimeMs: st.mtimeMs, changed: true };
+  } catch (e) {
+    return { cfg: prev.cfg, mtimeMs: st.mtimeMs, changed: false, error: e.message };   // mtime moves on, so a bad file is reported once, not every pass
+  }
+}
+
 export function loadState(file, target) {
   try {
     const s = JSON.parse(fs.readFileSync(file, "utf8"));
