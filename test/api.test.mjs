@@ -103,3 +103,23 @@ test("ask: validates input, passes question, asker and detail through, logs no c
   const s2 = await start(); t.after(s2.close);
   assert.equal((await call(s2.sock, "POST", "/v1/ask", { question: "q" })).status, 404);
 });
+
+test("health: a summary of the briefings (counts and times only), including failures and rejection rules", async (t) => {
+  const { summariseBriefs } = await import("../src/api/server.mjs");
+  let i = 0;
+  const brief = async () => {
+    i++;
+    if (i === 2) return { ok: false, toolCalls: 24, submits: 4, error: "no accepted briefing", rejectedRules: { "tag-count": 3 } };
+    return { ok: true, toolCalls: 5, submits: i === 1 ? 2 : 1, structured: {}, markdown: "x", rejectedRules: i === 1 ? { "uncited-sentence": 1 } : {} };
+  };
+  const s = await start({ brief }); t.after(s.close);
+  for (let k = 0; k < 3; k++) await call(s.sock, "POST", "/v1/brief", { turns: "hello there" });
+  const h = (await call(s.sock, "GET", "/health")).json.briefing;
+  assert.equal(h.n, 3); assert.equal(h.ok, 2); assert.equal(h.failed, 1); assert.equal(h.resubmitted, 2);
+  assert.deepEqual(h.rejected_rules, { "uncited-sentence": 1, "tag-count": 3 });
+  assert.ok(Number.isInteger(h.max_ms) && h.max_ms >= h.p50_ms);
+  assert.ok(!JSON.stringify(h).includes("hello there"), "no conversation text");
+  // the window: an entry older than a day is not counted; no entries gives nulls
+  const old = summariseBriefs([{ t: 0, ok: true, ms: 5, submits: 1 }], 3 * 24 * 3600 * 1000);
+  assert.equal(old.n, 0); assert.equal(old.max_ms, null);
+});

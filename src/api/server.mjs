@@ -1,5 +1,5 @@
 // The Seeker's API: a tool-like agent behind a narrow interface. Reads only. Served on a Unix socket.
-//   GET  /health            liveness and counters
+//   GET  /health            liveness, counters and a summary of the last 24 h of briefings (counts and times only)
 //   POST /v1/brief          {turns, briefings, hint?, format?} -> a validated, cited briefing (runs a Pi session)
 //   POST /v1/ask            {question, ask_as?, detail?: bullets|medium|high} -> a validated, cited answer, or found:false (runs a Pi session)
 //   GET  /v1/read?link=     read what a wikilink points to (deterministic; no model)
@@ -9,9 +9,31 @@ import http from "node:http";
 export const LIMITS = { bodyBytes: 256 * 1024, contextChars: 120_000, readChars: 12_000 };
 const defaultLog = (o) => console.log(JSON.stringify({ t: new Date().toISOString(), svc: "seeker", ...o }));
 
+const DAY_MS = 24 * 3600 * 1000;
+const RECENT_MAX = 500;
+
+/**
+ * What the health page shows about briefings: counts and times over a window. Pure, so it can be tested. `entries` are {t, ok, ms, submits, rules}
+ * (rules: counts per validator rule, codes only). No text of any conversation is ever kept.
+ */
+export function summariseBriefs(entries, nowMs, windowMs = DAY_MS) {
+  const es = entries.filter((e) => nowMs - e.t < windowMs);
+  const ms = es.map((e) => e.ms).sort((a, b) => a - b);
+  const at = (q) => (ms.length ? ms[Math.min(ms.length - 1, Math.floor(q * ms.length))] : null);
+  const rules = {};
+  for (const e of es) for (const [k, v] of Object.entries(e.rules ?? {})) rules[k] = (rules[k] ?? 0) + v;
+  return {
+    window_h: Math.round(windowMs / 3600000), n: es.length, ok: es.filter((e) => e.ok).length, failed: es.filter((e) => !e.ok).length,
+    p50_ms: at(0.5), p95_ms: at(0.95), max_ms: ms.length ? ms[ms.length - 1] : null,
+    resubmitted: es.filter((e) => (e.submits ?? 0) > 1).length, rejected_rules: rules,
+  };
+}
+
 export function createApi({ vault, searcher, brief, ask, maxConcurrent = 2, log = defaultLog, now = () => Date.now() }) {
   const started = now();
   const state = { active: 0, briefs: 0, asks: 0, failed: 0, reads: 0, searches: 0, rejected: 0 };
+  const recent = [];                                   // the last briefings, in memory only (it starts empty when the Seeker restarts)
+  const remember = (e) => { recent.push(e); if (recent.length > RECENT_MAX) recent.shift(); };
   const send = (res, status, obj, headers = {}) => { res.writeHead(status, { "content-type": "application/json", ...headers }); res.end(JSON.stringify(obj)); };
   const readBody = async (req) => {
     const chunks = []; let size = 0;
@@ -23,7 +45,7 @@ export function createApi({ vault, searcher, brief, ask, maxConcurrent = 2, log 
   return http.createServer(async (req, res) => {
     const url = new URL(req.url, "http://seeker");
     try {
-      if (req.method === "GET" && url.pathname === "/health") return send(res, 200, { ok: true, uptime_s: Math.round((now() - started) / 1000), ...state, search: searcher?.stats ?? null });
+      if (req.method === "GET" && url.pathname === "/health") return send(res, 200, { ok: true, uptime_s: Math.round((now() - started) / 1000), ...state, search: searcher?.stats ?? null, briefing: summariseBriefs(recent, now()) });
 
       if (req.method === "GET" && url.pathname === "/v1/read") {
         const link = url.searchParams.get("link");
@@ -56,7 +78,10 @@ export function createApi({ vault, searcher, brief, ask, maxConcurrent = 2, log 
         vault.index(true);
         const t0 = now();
         try {
-          const r = await brief({ turns: b.turns, briefings: b.briefings ?? "", hint: b.hint, format: b.format }, { vault, searcher });
+          let r;
+          try { r = await brief({ turns: b.turns, briefings: b.briefings ?? "", hint: b.hint, format: b.format }, { vault, searcher }); }
+          catch (e) { remember({ t: now(), ok: false, ms: now() - t0, submits: 0, rules: {} }); throw e; }
+          remember({ t: now(), ok: !!r.ok, ms: now() - t0, submits: r.submits ?? 0, rules: r.rejectedRules ?? {} });
           if (!r.ok) state.failed++;
           log({ route: "brief", ok: r.ok, toolCalls: r.toolCalls, submits: r.submits, ms: now() - t0, rejectedRules: r.rejectedRules });
           return send(res, r.ok ? 200 : 422, r);
