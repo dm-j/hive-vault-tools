@@ -2,6 +2,7 @@
 //   GET  /health            liveness, counters and a summary of the last 24 h of briefings (counts and times only)
 //   POST /v1/brief          {turns, briefings, hint?, format?} -> a validated, cited briefing (runs a Pi session)
 //   POST /v1/ask            {question, ask_as?, detail?: bullets|medium|high} -> a validated, cited answer, or found:false (runs a Pi session)
+//                           ask_as is who "my"/"I" mean, free text; left out, it is the tenant owner (ASK_AS_DEFAULT)
 //   GET  /v1/read?link=     read what a wikilink points to (deterministic; no model)
 //   POST /v1/search         {query, keywords?, limit?, include_archived?} -> ranked notes with citable snippets
 import http from "node:http";
@@ -29,7 +30,7 @@ export function summariseBriefs(entries, nowMs, windowMs = DAY_MS) {
   };
 }
 
-export function createApi({ vault, searcher, brief, ask, maxConcurrent = 2, log = defaultLog, now = () => Date.now() }) {
+export function createApi({ vault, searcher, brief, ask, maxConcurrent = 2, log = defaultLog, now = () => Date.now(), defaultAskAs = null }) {
   const started = now();
   const state = { active: 0, briefs: 0, asks: 0, failed: 0, reads: 0, searches: 0, rejected: 0 };
   const recent = [];                                   // the last briefings, in memory only (it starts empty when the Seeker restarts)
@@ -99,7 +100,7 @@ export function createApi({ vault, searcher, brief, ask, maxConcurrent = 2, log 
         vault.index(true);
         const t0 = now();
         try {
-          const r = await ask({ question: b.question, ask_as: b.ask_as, detail: b.detail ?? "medium" }, { vault, searcher });
+          const r = await ask({ question: b.question, ask_as: b.ask_as?.trim() || defaultAskAs || undefined, detail: b.detail ?? "medium" }, { vault, searcher });
           if (!r.ok) state.failed++;
           log({ route: "ask", ok: r.ok, found: r.found, detail: r.detail, toolCalls: r.toolCalls, submits: r.submits, ms: now() - t0 });   // never the question or asker: names can be sensitive
           return send(res, r.ok ? 200 : 422, r);

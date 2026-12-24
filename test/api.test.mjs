@@ -104,6 +104,14 @@ test("ask: validates input, passes question, asker and detail through, logs no c
   assert.equal((await call(s2.sock, "POST", "/v1/ask", { question: "q" })).status, 404);
 });
 
+test("ask: with no asker named it is the tenant owner; a named one wins", async (t) => {
+  const seen = [];
+  const s = await start({ opts: { defaultAskAs: "Sam Example", ask: async (r) => { seen.push(r.ask_as); return { ok: true, found: false, detail: r.detail }; } } });
+  t.after(s.close);
+  for (const ask_as of [undefined, "  ", "Ginny", "Lumen"]) await call(s.sock, "POST", "/v1/ask", { question: "When is my birthday?", ask_as });
+  assert.deepEqual(seen, ["Sam Example", "Sam Example", "Ginny", "Lumen"]);
+});
+
 test("health: a summary of the briefings (counts and times only), including failures and rejection rules", async (t) => {
   const { summariseBriefs } = await import("../src/api/server.mjs");
   let i = 0;
