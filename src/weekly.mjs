@@ -12,7 +12,7 @@ import { digestRel, parseModels, classifyError, isTransient, lastTurn, appendFai
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-export const SENTENCES_MAX = 5, WORDS_MAX = 120, LINKS_PER_SENTENCE = 4;
+export const SENTENCES_MAX = 3, WORDS_MAX = 75, LINKS_PER_SENTENCE = 2;
 const NOTHING = "> Nothing notable.";
 const stamp = (d) => d.toISOString().replace(/\.\d+Z$/, "Z");
 const clip = (x, n = 160) => String(x ?? "").replace(/\s+/g, " ").slice(0, n);
@@ -47,9 +47,12 @@ export function parseWeekly(content) {
   return { covered, blocks };
 }
 
-export function renderWeekly({ monday, writer, covered, blocks, model, generated }) {
-  const fm = ["---", "kind: digest", "level: week", `week_beginning: ${monday}`, `writer: ${writer}`, `model: ${JSON.stringify(model ?? "")}`, `generated: ${generated}`,
-    `covered: ${JSON.stringify(covered)}`, "---", "", `# Week Beginning ${monday}`, ""];
+const dayOf = (monday, i) => new Date(Date.parse(monday + "T00:00:00Z") + i * 86400e3).toISOString().slice(0, 10);
+
+export function renderWeekly({ monday, writer, covered, blocks, model, generated, map = currentMap() }) {
+  const sources = DAYS.flatMap((d, i) => (d in covered ? [`  - "[[${digestRel(map, dayOf(monday, i), writer).replace(/\.md$/, "")}]]"`] : []));
+  const fm = ["---", "kind: digest", "level: week", `week_beginning: ${monday}`, `week_ending: ${dayOf(monday, 6)}`, `writer: ${writer}`, "variant: weekly", `model: ${JSON.stringify(model ?? "")}`, `generated: ${generated}`,
+    `days: ${sources.length}`, `covered: ${JSON.stringify(covered)}`, "sources:", ...sources, "---", "", `# Week Beginning ${monday}`, ""];
   return fm.join("\n") + "\n" + DAYS.filter((d) => blocks[d]).map((d) => `${blocks[d]}\n\n^${d}\n`).join("\n");
 }
 
@@ -155,9 +158,10 @@ async function summarise({ lines, date, writer, model, routerUrl, open, backoffM
 }
 
 /** Write (or extend) one day's block. Returns { status: written | appended | unchanged | failed, rel, markdown }. dryRun writes nothing. */
-export async function weekDay({ root, digest, model, routerUrl, map = currentMap(), open = realOpen, now = new Date(), backoffMs, sleep, skipModels, dryRun = false }) {
+export async function weekDay({ root, digest, model, routerUrl, map = currentMap(), open = realOpen, now = new Date(), backoffMs, sleep, skipModels, dryRun = false, prev }) {
   const w = weekOf(digest.date), rel = weeklyRel(map, w.monday, digest.writer), abs = path.join(root, rel);
-  const old = fs.existsSync(abs) ? parseWeekly(fs.readFileSync(abs, "utf8")) : { covered: {}, blocks: {} };
+  const before = prev ?? (fs.existsSync(abs) ? fs.readFileSync(abs, "utf8") : null);
+  const old = before ? parseWeekly(before) : { covered: {}, blocks: {} };
   const all = parseDaily(fs.readFileSync(path.join(root, digest.rel), "utf8")), have = old.blocks[w.id];
   const lines = have ? all.filter((l) => l.seq > (old.covered[w.id] ?? 0)) : all, top = Math.max(0, ...all.map((l) => l.seq));
   if (have && !lines.length) return { status: "unchanged", rel };
@@ -168,9 +172,21 @@ export async function weekDay({ root, digest, model, routerUrl, map = currentMap
     text = prose(r.sentences, lines); used = r.model; attempts = r.attempts;
   }
   const block = !have ? `${header(digest.date)}\n${text ? "> " + text : NOTHING}` : !text ? have : have.endsWith(NOTHING) ? have.slice(0, -NOTHING.length) + "> " + text : `${have}\n>\n> ${text}`;
-  const markdown = renderWeekly({ monday: w.monday, writer: digest.writer, covered: { ...old.covered, [w.id]: top }, blocks: { ...old.blocks, [w.id]: block }, model: used, generated: stamp(now) });
+  const markdown = renderWeekly({ monday: w.monday, writer: digest.writer, covered: { ...old.covered, [w.id]: top }, blocks: { ...old.blocks, [w.id]: block }, model: used, generated: stamp(now), map });
   if (!dryRun) { fs.mkdirSync(path.dirname(abs), { recursive: true }); fs.writeFileSync(abs, markdown); }
   return { status: have ? "appended" : "written", rel, markdown, attempts, usedModel: used };
+}
+
+/** The whole week holding `date`, as it would be written from nothing. Writes nothing. */
+export async function previewWeek({ root, digests, date, writer, ...rest }) {
+  const monday = weekOf(date).monday, failures = [];
+  let markdown = renderWeekly({ monday, writer, covered: {}, blocks: {}, model: rest.model, generated: stamp(new Date()), map: rest.map });
+  for (const digest of digests.filter((d) => d.writer === writer && weekOf(d.date).monday === monday)) {
+    const r = await weekDay({ ...rest, root, digest, dryRun: true, prev: markdown });
+    if (r.status === "failed") failures.push({ day: digest.date, ...r.failure });
+    else if (r.markdown) markdown = r.markdown;
+  }
+  return { markdown, failures };
 }
 
 /** The pass that follows the daily digests. */

@@ -227,6 +227,10 @@ per-conversation transcripts; `src/hygiene.mjs` and `src/lint.mjs` (`vault-lint`
 ## Weekly digests (built 2026-12-23, off unless `MANAGER_WEEKLY_DIGEST=1`)
 `src/weekly.mjs`, prompt `prompts/weekly.md`. One file per ISO week per writer: `<weekly>/YYYY/Week Beginning YYYY-MM-DD/<writer>.md`, one block per
 day: a quoted `## Monday YYYY-MM-DD` header and prose, then `^mon` ... `^sun`. The input is that day's daily digest, never the transcripts; the model
-cites daily lines and code copies their transcript links (at most 4 a sentence). More selective than the daily: at most 5 sentences and 120 words.
+cites daily lines and code copies their transcript links (at most 2 a sentence). More selective than the daily: at most 3 sentences and 75 words.
 It runs right after the nightly dailies, oldest and newest pending day per writer. Late daily lines are added to the day's block; nothing written is
 rewritten. By hand: `cli.mjs weekly due|run|now [--all | --date D]` (`run` writes nothing).
+
+### Monthly (decided by the operator 2026-12-24, not built)
+Replaces the Thursday rule for months: a month counts only the days that fall in it, so a week across a boundary appears in both months, each
+section `Week Starting YYYY-MM-DD` holding only that month's days. The monthly gives each day less room than the weekly and does the harder cut.

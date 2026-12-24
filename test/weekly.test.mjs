@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { weekOf, weeklyRel, parseDaily, dailyDigests, pendingDays, validateWeek, weekDay, runWeekly } from "../src/weekly.mjs";
+import { previewWeek, weekOf, weeklyRel, parseDaily, dailyDigests, pendingDays, validateWeek, weekDay, runWeekly } from "../src/weekly.mjs";
 import { digestRel } from "../src/digest.mjs";
 import { currentMap } from "../src/vault-map.mjs";
 
@@ -39,6 +39,11 @@ test("a day's block is prose from the daily lines, citing their transcript links
   assert.ok(md.indexOf("^mon") < md.indexOf("^tue"));
   assert.ok(md.includes('covered: {"tue":1,"mon":1}'));
   assert.equal((await weekDay({ root, digest: mon, open: never })).status, "unchanged");
+  assert.ok(md.includes("week_ending: 2026-12-27\n") && md.includes("days: 2\n") && md.includes(`  - "[[${map.daily}/2026/12/21/${W}]]"`));
+  const before = md;
+  const p = await previewWeek({ root, digests: [mon, tue], date: "2026-12-23", writer: W, open: open([{ text: "Again.", refs: [1] }]) });
+  assert.ok(p.markdown.includes("^mon") && p.markdown.includes("^tue") && !p.failures.length);
+  assert.equal(fs.readFileSync(path.join(root, weeklyRel(map, "2026-12-21", W)), "utf8"), before);
 });
 
 test("late daily lines are added to the day's block; what was written is not rewritten", async () => {
