@@ -231,9 +231,13 @@ cites daily lines and code copies their transcript links (at most 2 a sentence).
 It runs right after the nightly dailies, oldest and newest pending day per writer. Late daily lines are added to the day's block; nothing written is
 rewritten. By hand: `cli.mjs weekly due|run|now [--all | --date D]` (`run` writes nothing).
 
-### Monthly (decided by the operator 2026-12-24, not built)
-Replaces the Thursday rule for months: a month counts only the days that fall in it, so a week across a boundary appears in both months, each
-section `Week Starting YYYY-MM-DD` holding only that month's days. The monthly gives each day less room than the weekly and does the harder cut.
+### Monthly (built 2026-12-24, off unless `MANAGER_MONTHLY_DIGEST=1`)
+`src/monthly.mjs`, prompt `prompts/monthly.md`. One file per calendar month per writer: `<monthly>/YYYY/YYYY-MM/<writer>.md`, one quoted section per ISO week,
+headed `## Week Beginning YYYY-MM-DD` (always the week's Monday) with id `^week-YYYY-MM-DD`. This replaces the Thursday rule for months: a month counts only its
+own days, so a week across a boundary has a section in both months under the same name. The input is the week's weekly digest; the model cites its sentences by
+number and code links the weekly file and day block. At most 3 sentences and 80 words a section; keep what would still matter a year on. A section is written once
+its last day in the month is past and the weekly has caught up; later weekly sentences are added, nothing written is rewritten.
+By hand: `cli.mjs monthly due|run --month YYYY-MM|now [--all | --date D]` (`run` writes nothing).
 
 ### Quarterly, and citations above the weekly (decided by the operator 2026-12-24, not built)
 A quarterly groups months (January to March, April to June, July to September, October to December). Each month is a quoted block with a month id

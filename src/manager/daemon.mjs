@@ -164,6 +164,14 @@ export async function main(env = process.env) {
       log({ weekly: "done", ...week, commit: wc });
       out.failed += week.failed;
     }
+    // The monthly pass follows the weeklies it reads (MANAGER_MONTHLY_DIGEST=1; off unless the deployment says so).
+    if (env.MANAGER_MONTHLY_DIGEST === "1") {
+      const M = await import("../monthly.mjs");
+      const month = await M.runMonthly({ root, writers: dgWriters, prefix: dgPrefix, today, model: env.MANAGER_DIGEST_MODEL || model, routerUrl, failLog: path.join(gitDir, "digest-failures.jsonl"), breakerFile: dgBreaker });
+      const mc = commitAll(vaultRoot, gitDir, `monthly digests: ${month.written} new, ${month.appended} appended`);
+      log({ monthly: "done", ...month, commit: mc });
+      out.failed += month.failed;
+    }
     if (!out.failed) { try { fs.writeFileSync(dgStamp, today); fs.rmSync(dgRetry, { force: true }); } catch { /* retry next pass */ } }
     else { try { fs.writeFileSync(dgRetry, String(Date.now() + 30 * 60e3)); } catch { /* best effort */ } }
   };

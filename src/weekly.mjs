@@ -89,10 +89,10 @@ export function pendingDays(root, digests, { today, map = currentMap(), all = fa
   return [...by.values()].flatMap((g) => (g.length > 1 ? [g[0], g[g.length - 1]] : g));
 }
 
-export function validateWeek(draft, { max }) {
+export function validateWeek(draft, { max, words: limit = WORDS_MAX }) {
   const s = draft?.sentences, errors = [];
   if (!Array.isArray(s)) return { ok: false, errors: ["sentences must be a list (empty if nothing is worth keeping)"] };
-  if (s.length > SENTENCES_MAX) errors.push(`${s.length} sentences, limit ${SENTENCES_MAX}: keep only what matters in a week`);
+  if (s.length > SENTENCES_MAX) errors.push(`${s.length} sentences, limit ${SENTENCES_MAX}: keep only what matters most`);
   let words = 0;
   s.forEach((x, i) => {
     const label = `sentence ${i + 1}`, t = String(x?.text ?? "").trim();
@@ -103,7 +103,7 @@ export function validateWeek(draft, { max }) {
     if (!Array.isArray(x.refs) || !x.refs.length) errors.push(`${label}: cites no line`);
     else for (const r of x.refs) if (!Number.isInteger(r) || r < 1 || r > max) errors.push(`${label}: #${r} is not a line you were shown`);
   });
-  if (words > WORDS_MAX) errors.push(`${words} words in all, limit ${WORDS_MAX}`);
+  if (words > limit) errors.push(`${words} words in all, limit ${limit}`);
   return { ok: !errors.length, errors };
 }
 
@@ -117,8 +117,10 @@ function linksFor(refs, lines) {
 export const prose = (sentences, lines) => sentences.map((s) => `${s.text.trim()} ${linksFor(s.refs, lines).join(" ")}`).join(" ");
 
 /** One model or a chain "a=>b" (the next is tried when one fails; only the last is retried). Returns { ok, sentences, model, attempts }. */
-async function summarise({ lines, date, writer, model, routerUrl, open, backoffMs = [5000, 20000], sleep = (ms) => new Promise((r) => setTimeout(r, ms)), skipModels = new Set() }) {
-  const system = fs.readFileSync(path.join(here, "../prompts/weekly.md"), "utf8"), parsed = parseModels(model), chain = parsed.length ? parsed : [model], attempts = [];
+// The monthly pass uses the same call with its own prompt, tool and word limit.
+export async function summarise({ lines, date, writer, model, routerUrl, open, backoffMs = [5000, 20000], sleep = (ms) => new Promise((r) => setTimeout(r, ms)), skipModels = new Set(),
+  prompt = "weekly.md", tool = "submit_week", words = WORDS_MAX, head = `Writer ${writer}, day ${date}, ${lines.length} lines.`, level = "week" }) {
+  const system = fs.readFileSync(path.join(here, "../prompts", prompt), "utf8"), parsed = parseModels(model), chain = parsed.length ? parsed : [model], attempts = [];
   let failure = null;
   for (const [i, m] of chain.entries()) {
     const last = i === chain.length - 1, waits = last ? backoffMs : [];
@@ -126,29 +128,29 @@ async function summarise({ lines, date, writer, model, routerUrl, open, backoffM
     for (let attempt = 1; ; attempt++) {
       let accepted = null, submits = 0, session = null, dispose = () => {}, fail = null, rejected = "";
       const factory = (pi) => pi.registerTool({
-        name: "submit_week", label: "Submit day", description: "Submit the day's summary. Rejected submissions list what to fix.",
+        name: tool, label: "Submit summary", description: "Submit the summary. Rejected submissions list what to fix.",
         parameters: Type.Object({ sentences: Type.Array(Type.Object({ text: Type.String(), refs: Type.Array(Type.Number()) })) }),
         async execute(_id, p) {
           if (++submits > 4) throw new Error("too many rejected submissions");
-          const v = validateWeek(p, { max: lines.length });
+          const v = validateWeek(p, { max: lines.length, words });
           if (!v.ok) { rejected = v.errors.join(" | "); throw new Error("REJECTED:\n- " + v.errors.join("\n- ")); }
           accepted = p.sentences;
           return { content: [{ type: "text", text: "Accepted. Reply with one word." }], details: {} };
         },
       });
       try {
-        ({ session, dispose } = await open({ tools: ["submit_week"], factory, systemPrompt: system, model: m, routerUrl }));
-        await session.prompt(`Writer ${writer}, day ${date}, ${lines.length} lines.\n\n` + lines.map((l, n) => `#${n + 1} ${l.text}`).join("\n"));
+        ({ session, dispose } = await open({ tools: [tool], factory, systemPrompt: system, model: m, routerUrl }));
+        await session.prompt(`${head}\n\n` + lines.map((l, n) => `#${n + 1} ${l.text}`).join("\n"));
         if (!accepted) {
           const t = lastTurn(session);
-          fail = t.stopReason === "error" || t.stopReason === "aborted" ? classifyError(t.errorMessage ?? t.stopReason) : { class: rejected ? "rejected" : "no-submission", detail: clip(rejected || "no valid submit_week") };
+          fail = t.stopReason === "error" || t.stopReason === "aborted" ? classifyError(t.errorMessage ?? t.stopReason) : { class: rejected ? "rejected" : "no-submission", detail: clip(rejected || `no valid ${tool}`) };
         }
       } catch (e) {
         fail = /^REJECTED|too many rejected/.test(String(e?.message)) ? { class: "rejected", detail: clip(e.message) } : classifyError(e);
       } finally { dispose(); }
       if (accepted) return { ok: true, sentences: accepted, model: m, attempts };
       failure = fail;
-      attempts.push({ ...fail, level: "week", model: m, attempt });
+      attempts.push({ ...fail, level, model: m, attempt });
       if (!isTransient(fail) || attempt > waits.length) break;
       await sleep(waits[attempt - 1]);
     }

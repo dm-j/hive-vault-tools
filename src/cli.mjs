@@ -98,6 +98,29 @@ if (cmd === "read") {
     out({ today, ...r });
     if (r.failed) process.exit(1);
   } else { process.stderr.write("usage: cli.mjs weekly due|run|now [--all | --date D]\n"); process.exit(64); }
+} else if (cmd === "monthly") {
+  // Monthly digests from the weekly ones. due: what is pending. run --writer W --month YYYY-MM: print that whole month, write nothing.
+  // now: the pass the manager runs after the weeklies; --all: every pending week section; --date D: the section holding that day.
+  const D = await import("./digest.mjs"), M = await import("./monthly.mjs");
+  const [sub] = args, rr = fs.realpathSync(root), opt = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : undefined; };
+  const writers = (process.env.DIGEST_WRITERS ?? "").split(",").filter(Boolean), prefix = process.env.DIGEST_PREFIX ?? "";
+  if (!writers.length && !prefix) { process.stderr.write("DIGEST_WRITERS or DIGEST_PREFIX is required: a host digests only its own\n"); process.exit(64); }
+  const model = process.env.DIGEST_MODEL || (process.env.MANAGER_MODEL ?? "role/cheap-worker"), routerUrl = process.env.ROUTER_URL ?? "http://prefixrouter:8787";
+  const today = opt("--today") ?? D.todayIn(process.env.DIGEST_ZONE ?? "UTC");
+  if (sub === "due") out({ today, due: M.pendingSections(rr, writers, { prefix, today, all: true }).map((s) => ({ date: s.first, writer: s.writer, month: s.month, week: s.monday })) });
+  else if (sub === "run") {
+    const writer = opt("--writer") ?? writers[0], month = opt("--month");
+    if (!/^\d{4}-\d{2}$/.test(month ?? "")) { process.stderr.write("usage: cli.mjs monthly run --month YYYY-MM [--writer W]\n"); process.exit(64); }
+    const r = await M.previewMonth({ root: rr, writers, prefix, writer, month, today, model, routerUrl });
+    if (!r.markdown) { process.stderr.write("no weekly digest for that writer in that month\n"); process.exit(66); }
+    process.stdout.write(r.markdown);
+    if (r.failures.length) { process.stderr.write(JSON.stringify(r.failures) + "\n"); process.exit(1); }
+  } else if (sub === "now") {
+    const failLog = process.env.DIGEST_STATE ? path.join(path.dirname(process.env.DIGEST_STATE), "digest-failures.jsonl") : undefined;
+    const r = await M.runMonthly({ root: rr, writers, prefix, today, model, routerUrl, all: args.includes("--all"), date: opt("--date"), failLog });
+    out({ today, ...r });
+    if (r.failed) process.exit(1);
+  } else { process.stderr.write("usage: cli.mjs monthly due|run|now [--all | --date D]\n"); process.exit(64); }
 } else if (cmd === "ask") {
   const { runAsk } = await import("./briefing/brief.mjs");
   const opt = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : undefined; };
