@@ -156,6 +156,14 @@ export async function main(env = process.env) {
     try { fs.writeFileSync(dgLedger, JSON.stringify(ledger)); } catch { /* retried next day */ }
     const c = commitAll(vaultRoot, gitDir, `digests: ${out.written} new, ${out.appended} appended`);
     log({ digest: "done", ...out, commit: c });
+    // The weekly pass follows the dailies it reads (MANAGER_WEEKLY_DIGEST=1; off unless the deployment says so).
+    if (env.MANAGER_WEEKLY_DIGEST === "1") {
+      const K = await import("../weekly.mjs");
+      const week = await K.runWeekly({ root, writers: dgWriters, prefix: dgPrefix, today, model: env.MANAGER_DIGEST_MODEL || model, routerUrl, failLog: path.join(gitDir, "digest-failures.jsonl"), breakerFile: dgBreaker });
+      const wc = commitAll(vaultRoot, gitDir, `weekly digests: ${week.written} new, ${week.appended} appended`);
+      log({ weekly: "done", ...week, commit: wc });
+      out.failed += week.failed;
+    }
     if (!out.failed) { try { fs.writeFileSync(dgStamp, today); fs.rmSync(dgRetry, { force: true }); } catch { /* retry next pass */ } }
     else { try { fs.writeFileSync(dgRetry, String(Date.now() + 30 * 60e3)); } catch { /* best effort */ } }
   };

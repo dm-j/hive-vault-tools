@@ -76,6 +76,27 @@ if (cmd === "read") {
     const rows = D.recentFailures(file, Number(opt("--hours") ?? 24) * 3600e3);
     out({ file, hours: Number(opt("--hours") ?? 24), count: rows.length, final: rows.filter((r) => r.final).length, failures: rows });
   } else { process.stderr.write("usage: cli.mjs digest due|run|compare|now|failures\n"); process.exit(64); }
+} else if (cmd === "weekly") {
+  // Weekly digests from the daily ones. due: what is pending. run --writer W --date D: print one day's file, write nothing.
+  // now: the pass the manager runs after the dailies (oldest and newest pending day per writer); --all: every pending day.
+  const D = await import("./digest.mjs"), K = await import("./weekly.mjs");
+  const [sub] = args, rr = fs.realpathSync(root), opt = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : undefined; };
+  const writers = (process.env.DIGEST_WRITERS ?? "").split(",").filter(Boolean), prefix = process.env.DIGEST_PREFIX ?? "";
+  if (!writers.length && !prefix) { process.stderr.write("DIGEST_WRITERS or DIGEST_PREFIX is required: a host digests only its own\n"); process.exit(64); }
+  const model = process.env.DIGEST_MODEL || (process.env.MANAGER_MODEL ?? "role/cheap-worker"), routerUrl = process.env.ROUTER_URL ?? "http://prefixrouter:8787";
+  const today = opt("--today") ?? D.todayIn(process.env.DIGEST_ZONE ?? "UTC"), all = args.includes("--all"), digests = K.dailyDigests(rr, writers, { prefix });
+  if (sub === "due") out({ today, due: K.pendingDays(rr, digests, { today, all: true }).map((d) => ({ date: d.date, writer: d.writer })) });
+  else if (sub === "run") {
+    const digest = digests.find((d) => d.date === opt("--date") && d.writer === (opt("--writer") ?? writers[0]));
+    if (!digest) { process.stderr.write("no daily digest for that writer and date\n"); process.exit(66); }
+    const r = await K.weekDay({ root: rr, digest, model, routerUrl, dryRun: true });
+    if (r.markdown) process.stdout.write(r.markdown); else out(r);
+  } else if (sub === "now") {
+    const failLog = process.env.DIGEST_STATE ? path.join(path.dirname(process.env.DIGEST_STATE), "digest-failures.jsonl") : undefined;
+    const r = await K.runWeekly({ root: rr, writers, prefix, today, model, routerUrl, all, date: opt("--date"), failLog });
+    out({ today, ...r });
+    if (r.failed) process.exit(1);
+  } else { process.stderr.write("usage: cli.mjs weekly due|run|now [--all | --date D]\n"); process.exit(64); }
 } else if (cmd === "ask") {
   const { runAsk } = await import("./briefing/brief.mjs");
   const opt = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : undefined; };
