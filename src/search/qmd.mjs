@@ -23,6 +23,44 @@ export function buildSearches(query, keywords) {
   return [...kws.map((k) => ({ type: "lex", query: k })), { type: "vec", query }];
 }
 
+export const EXCERPT_LINES = 3, EXCERPT_PROSE = 300;
+const LINK = /\s*\[\[[^\]]*\]\]/g;
+
+// One line for an excerpt: a long line's PROSE is shortened, never its links or its ^block id (the id is what gets cited, and it comes last).
+function clipLine(line) {
+  const links = line.match(LINK) ?? [], id = /\s\^[A-Za-z0-9_-]+\s*$/.exec(line)?.[0].trim();
+  const prose = line.replace(LINK, "").replace(/\s\^[A-Za-z0-9_-]+\s*$/, "").trimEnd();
+  return (prose.length > EXCERPT_PROSE ? prose.slice(0, EXCERPT_PROSE) + "..." : prose) + links.join("") + (id ? " " + id : "");
+}
+
+/**
+ * The lines of a note that answer the query best: front matter is never shown; lines are ranked by how many of the query's terms their prose holds
+ * (link targets do not count), then by nearness to the search hit. A quoted block whose ^id stands on its own line below it is given that id.
+ */
+export function excerpt(content, hitLine, terms) {
+  const lines = content.split(/\r?\n/);
+  let body = 0;
+  if (lines[0]?.trim() === "---") { const end = lines.findIndex((l, i) => i > 0 && l.trim() === "---"); if (end > 0) body = end + 1; }
+  const wanted = [...new Set(terms.map((t) => t.replace(/"/g, "").trim().toLowerCase()).filter(Boolean))];
+  const hit = Math.max(body, (Number.isInteger(hitLine) ? hitLine : 1) - 1), rows = [];
+  for (let i = body; i < lines.length; i++) {
+    const l = lines[i].trim();
+    if (!l || l === "---" || /^\^[A-Za-z0-9_-]+$/.test(l) || /^>?\s*#{1,6}\s/.test(l)) continue;
+    const prose = l.replace(LINK, "").toLowerCase();
+    rows.push({ i, score: wanted.filter((t) => prose.includes(t)).length, near: i >= hit ? i - hit : (hit - i) * 2 });
+  }
+  return rows.sort((a, b) => b.score - a.score || a.near - b.near).slice(0, EXCERPT_LINES).sort((a, b) => a.i - b.i).map(({ i }) => {
+    let line = lines[i];
+    if (line.startsWith(">")) {                       // the block's id follows the quote, possibly after a blank line
+      let j = i + 1;
+      while (j < lines.length && (lines[j].startsWith(">") || !lines[j].trim())) j++;
+      const id = /^\^[A-Za-z0-9_-]+$/.exec(lines[j]?.trim() ?? "")?.[0];
+      if (id) line = `${line} ${id}`;
+    }
+    return clipLine(line);
+  });
+}
+
 export class QmdSearch {
   constructor({ url, vault, collections = ["vault"], exclude = collections.includes("transcripts") ? [] : [prefixOf(currentMap(), "transcripts")], timeoutMs = 5000, fetchImpl = fetch, breaker }) {
     Object.assign(this, { url: url.replace(/\/+$/, ""), vault, collections, exclude, timeoutMs, fetch: fetchImpl });
@@ -68,18 +106,9 @@ export class QmdSearch {
       const st = note.fm.status;
       if (!includeArchived && st && st !== "active") continue;
       seen.add(rel);
-      out.push({ path: note.rel, title: note.title, status: st ?? "active", lastVerified: note.fm.last_verified, rank: out.length + 1, snippets: this.#snippets(note, r.line), via: "qmd" });
+      out.push({ path: note.rel, title: note.title, status: st ?? "active", lastVerified: note.fm.last_verified, rank: out.length + 1, snippets: excerpt(this.vault.readText(note), r.line, [...(keywords ?? []), ...deriveKeywords(query)]), via: "qmd" });
       if (out.length >= limit) break;
     }
     return out;
-  }
-
-  // The lines around the hit, raw, so their ^block ids are visible and citable.
-  #snippets(note, line) {
-    const lines = this.vault.readText(note).split(/\r?\n/);
-    const start = Math.max(0, (Number.isInteger(line) ? line : 1) - 1);
-    const picked = [];
-    for (let i = start; i < lines.length && picked.length < 3 && i < start + 8; i++) if (lines[i].trim() && lines[i].trim() !== "---") picked.push(lines[i].slice(0, 300));
-    return picked;
   }
 }

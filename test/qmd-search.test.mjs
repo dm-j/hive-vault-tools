@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import path from "node:path";
 import { Vault } from "../src/vault.mjs";
-import { QmdSearch, deriveKeywords, buildSearches } from "../src/search/qmd.mjs";
+import { QmdSearch, deriveKeywords, buildSearches, excerpt } from "../src/search/qmd.mjs";
 import { CircuitBreaker } from "../src/embed/breaker.mjs";
 
 const FIX = path.join(path.dirname(new URL(import.meta.url).pathname), "../fixtures/vault");
@@ -20,6 +20,18 @@ test("search plan: one lex query per keyword plus one vec query with the whole q
   assert.deepEqual(buildSearches("who handles rebooking", undefined), [{ type: "lex", query: "handles" }, { type: "lex", query: "rebooking" }, { type: "vec", query: "who handles rebooking" }]);
   assert.deepEqual(buildSearches("anything", ["Priya", "Nair"]).map((s) => s.query), ["Priya", "Nair", "anything"]);
   assert.deepEqual(buildSearches("the of", undefined), [{ type: "vec", query: "the of" }]);
+});
+
+test("an excerpt skips front matter, picks the lines that answer, and keeps every link and the block id", () => {
+  const links = Array.from({ length: 4 }, (_, n) => `[[Journal/a-long-transcript-path/cilantro-file-${n}#^someone-20260101t000000-0600]]`).join(" ");
+  const note = ["---", "kind: digest", "level: day", "---", "", "# Digest", "", `- FACT: The cat slept. ${links} ^001`, `- FACT: The dog barked. ^002`, `- FACT: The owner rested. ^003`,
+    `- PREFERENCE: The owner dislikes cilantro. ${links} ^004`].join("\n");
+  const out = excerpt(note, 1, ["cilantro"]);
+  assert.equal(out.length, 3);
+  assert.ok(!out.some((l) => l.includes("kind:")));
+  assert.equal(out.at(-1), `- PREFERENCE: The owner dislikes cilantro. ${links} ^004`);
+  const week = ["---", "level: week", "---", "", "> ## Monday 2026-12-21", "> The roof was repaired.", "", "^mon"].join("\n");
+  assert.deepEqual(excerpt(week, 1, ["roof"]), ["> The roof was repaired. ^mon"]);
 });
 
 function fakeQmd(handler) {
