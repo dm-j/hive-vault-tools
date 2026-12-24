@@ -239,7 +239,8 @@ number and code links the weekly file and day block. At most 3 sentences and 80 
 its last day in the month is past and the weekly has caught up; later weekly sentences are added, nothing written is rewritten.
 By hand: `cli.mjs monthly due|run --month YYYY-MM|now [--all | --date D]` (`run` writes nothing).
 
-### Quarterly, and citations above the weekly (decided by the operator 2026-12-24, not built)
-A quarterly groups months (January to March, April to June, July to September, October to December). Each month is a quoted block with a month id
-(`^january`, `^february`, ...). From the monthly upwards, every summary is made from the level below and cites it: a link to the file and block it was
-summarised from (a monthly links weekly blocks such as `#^mon`; a quarterly links monthly blocks), not the transcripts.
+### Quarterly (built 2026-12-24, off unless `MANAGER_QUARTERLY_DIGEST=1`)
+`src/quarterly.mjs`, prompt `prompts/quarterly.md`. One file per calendar quarter per writer: `<quarterly>/YYYY/YYYY-Qn/<writer>.md`, one quoted section per month
+with id `^january` ... `^december`. The input is the month's monthly digest; code links the monthly file and week sections each sentence came from. At most
+5 sentences and 120 words a month. A month is written once it is over and the monthly has nothing left to write for it (in practice on the 1st); later monthly
+sentences are added. By hand: `cli.mjs quarterly due|run --quarter YYYY-Qn|now [--all | --date D]` (`run` writes nothing).

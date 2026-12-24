@@ -172,6 +172,14 @@ export async function main(env = process.env) {
       log({ monthly: "done", ...month, commit: mc });
       out.failed += month.failed;
     }
+    // The quarterly pass follows the monthlies it reads (MANAGER_QUARTERLY_DIGEST=1; off unless the deployment says so).
+    if (env.MANAGER_QUARTERLY_DIGEST === "1") {
+      const Q = await import("../quarterly.mjs");
+      const quarter = await Q.runQuarterly({ root, writers: dgWriters, prefix: dgPrefix, today, model: env.MANAGER_DIGEST_MODEL || model, routerUrl, failLog: path.join(gitDir, "digest-failures.jsonl"), breakerFile: dgBreaker });
+      const qc = commitAll(vaultRoot, gitDir, `quarterly digests: ${quarter.written} new, ${quarter.appended} appended`);
+      log({ quarterly: "done", ...quarter, commit: qc });
+      out.failed += quarter.failed;
+    }
     if (!out.failed) { try { fs.writeFileSync(dgStamp, today); fs.rmSync(dgRetry, { force: true }); } catch { /* retry next pass */ } }
     else { try { fs.writeFileSync(dgRetry, String(Date.now() + 30 * 60e3)); } catch { /* best effort */ } }
   };

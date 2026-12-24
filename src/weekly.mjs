@@ -89,10 +89,10 @@ export function pendingDays(root, digests, { today, map = currentMap(), all = fa
   return [...by.values()].flatMap((g) => (g.length > 1 ? [g[0], g[g.length - 1]] : g));
 }
 
-export function validateWeek(draft, { max, words: limit = WORDS_MAX }) {
+export function validateWeek(draft, { max, words: limit = WORDS_MAX, sentences: most = SENTENCES_MAX }) {
   const s = draft?.sentences, errors = [];
   if (!Array.isArray(s)) return { ok: false, errors: ["sentences must be a list (empty if nothing is worth keeping)"] };
-  if (s.length > SENTENCES_MAX) errors.push(`${s.length} sentences, limit ${SENTENCES_MAX}: keep only what matters most`);
+  if (s.length > most) errors.push(`${s.length} sentences, limit ${most}: keep only what matters most`);
   let words = 0;
   s.forEach((x, i) => {
     const label = `sentence ${i + 1}`, t = String(x?.text ?? "").trim();
@@ -119,7 +119,7 @@ export const prose = (sentences, lines) => sentences.map((s) => `${s.text.trim()
 /** One model or a chain "a=>b" (the next is tried when one fails; only the last is retried). Returns { ok, sentences, model, attempts }. */
 // The monthly pass uses the same call with its own prompt, tool and word limit.
 export async function summarise({ lines, date, writer, model, routerUrl, open, backoffMs = [5000, 20000], sleep = (ms) => new Promise((r) => setTimeout(r, ms)), skipModels = new Set(),
-  prompt = "weekly.md", tool = "submit_week", words = WORDS_MAX, head = `Writer ${writer}, day ${date}, ${lines.length} lines.`, level = "week" }) {
+  prompt = "weekly.md", tool = "submit_week", words = WORDS_MAX, sentences = SENTENCES_MAX, head = `Writer ${writer}, day ${date}, ${lines.length} lines.`, level = "week" }) {
   const system = fs.readFileSync(path.join(here, "../prompts", prompt), "utf8"), parsed = parseModels(model), chain = parsed.length ? parsed : [model], attempts = [];
   let failure = null;
   for (const [i, m] of chain.entries()) {
@@ -132,7 +132,7 @@ export async function summarise({ lines, date, writer, model, routerUrl, open, b
         parameters: Type.Object({ sentences: Type.Array(Type.Object({ text: Type.String(), refs: Type.Array(Type.Number()) })) }),
         async execute(_id, p) {
           if (++submits > 4) throw new Error("too many rejected submissions");
-          const v = validateWeek(p, { max: lines.length, words });
+          const v = validateWeek(p, { max: lines.length, words, sentences });
           if (!v.ok) { rejected = v.errors.join(" | "); throw new Error("REJECTED:\n- " + v.errors.join("\n- ")); }
           accepted = p.sentences;
           return { content: [{ type: "text", text: "Accepted. Reply with one word." }], details: {} };
