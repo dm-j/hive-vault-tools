@@ -234,3 +234,8 @@ rewritten. By hand: `cli.mjs weekly due|run|now [--all | --date D]` (`run` write
 ### Monthly (decided by the operator 2026-12-24, not built)
 Replaces the Thursday rule for months: a month counts only the days that fall in it, so a week across a boundary appears in both months, each
 section `Week Starting YYYY-MM-DD` holding only that month's days. The monthly gives each day less room than the weekly and does the harder cut.
+
+### Quarterly, and citations above the weekly (decided by the operator 2026-12-24, not built)
+A quarterly groups months (January to March, April to June, July to September, October to December). Each month is a quoted block with a month id
+(`^january`, `^february`, ...). From the monthly upwards, every summary is made from the level below and cites it: a link to the file and block it was
+summarised from (a monthly links weekly blocks such as `#^mon`; a quarterly links monthly blocks), not the transcripts.
