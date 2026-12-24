@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { previewWeek, weekOf, weeklyRel, parseDaily, dailyDigests, pendingDays, validateWeek, weekDay, runWeekly } from "../src/weekly.mjs";
+import { previewWeek, relinkWeekly, weekOf, weeklyRel, parseDaily, dailyDigests, pendingDays, validateWeek, weekDay, runWeekly } from "../src/weekly.mjs";
 import { digestRel } from "../src/digest.mjs";
 import { currentMap } from "../src/vault-map.mjs";
 
@@ -35,7 +35,7 @@ test("a day's block is prose from the daily lines, citing their transcript links
   await weekDay({ root, digest: tue, open: open([{ text: "The roof was repaired.", refs: [1] }]) });
   await weekDay({ root, digest: mon, open: open([{ text: "The owner rested.", refs: [1] }]) });
   const md = fs.readFileSync(path.join(root, weeklyRel(map, "2026-12-21", W)), "utf8");
-  assert.ok(md.includes("> ## Monday 2026-12-21\n> The owner rested. [[T/x#^a1]] [[T/x#^b1]]\n\n^mon\n"));
+  assert.ok(md.includes(`> ## Monday 2026-12-21\n> The owner rested. [[${map.daily}/2026/12/21/${W}#^001]]\n\n^mon\n`));
   assert.ok(md.indexOf("^mon") < md.indexOf("^tue"));
   assert.ok(md.includes('covered: {"tue":1,"mon":1}'));
   assert.equal((await weekDay({ root, digest: mon, open: never })).status, "unchanged");
@@ -55,7 +55,8 @@ test("late daily lines are added to the day's block; what was written is not rew
   const r = await weekDay({ root, digest: dailyDigests(root, [W])[0], open: open([{ text: "Second.", refs: [1] }]) });
   assert.equal(r.status, "appended");
   assert.ok(!seen[0].includes("First."));
-  assert.ok(r.markdown.includes("> First. [[T/x#^a1]] [[T/x#^b1]]\n>\n> Second. [[T/x#^a2]] [[T/x#^b2]]\n\n^mon"));
+  const day = `[[${map.daily}/2026/12/21/${W}`;
+  assert.ok(r.markdown.includes(`> First. ${day}#^001]]\n>\n> Second. ${day}#^002]]\n\n^mon`));
 });
 
 test("an empty day needs no model; today is not due; a nightly pass takes the oldest and newest; --all takes the rest", async () => {
@@ -82,4 +83,15 @@ test("selectivity and citations are enforced; a failed day writes nothing", asyn
   const r = await weekDay({ root, digest: dailyDigests(root, [W])[0], open: open([{ text: "x.", refs: [9] }]) });
   assert.equal(r.status, "failed");
   assert.ok(!fs.existsSync(path.join(root, r.rel)));
+});
+
+test("relink points an old weekly file's transcript links at the daily lines, once", () => {
+  const root = vault({ "2026-12-21": [line(1, "a."), line(2, "b.")] }), rel = weeklyRel(map, "2026-12-21", W), abs = path.join(root, rel);
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  fs.writeFileSync(abs, "> ## Monday 2026-12-21\n> A. [[T/x#^a1]] [[T/x#^b1]] B. [[T/x#^a2]] C. [[T/x#^zz]]\n\n^mon\n");
+  assert.deepEqual(relinkWeekly({ root, writers: [W] }), { files: 1, changed: 1, links: 2, unmatched: 1 });
+  relinkWeekly({ root, writers: [W], write: true });
+  const day = `[[${map.daily}/2026/12/21/${W}`;
+  assert.ok(fs.readFileSync(abs, "utf8").includes(`> A. ${day}#^001]] B. ${day}#^002]] C. [[T/x#^zz]]`));
+  assert.equal(relinkWeekly({ root, writers: [W] }).changed, 0);
 });

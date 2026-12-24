@@ -172,13 +172,14 @@ export async function main(env = process.env) {
       log({ monthly: "done", ...month, commit: mc });
       out.failed += month.failed;
     }
-    // The quarterly pass follows the monthlies it reads (MANAGER_QUARTERLY_DIGEST=1; off unless the deployment says so).
-    if (env.MANAGER_QUARTERLY_DIGEST === "1") {
-      const Q = await import("../quarterly.mjs");
-      const quarter = await Q.runQuarterly({ root, writers: dgWriters, prefix: dgPrefix, today, model: env.MANAGER_DIGEST_MODEL || model, routerUrl, failLog: path.join(gitDir, "digest-failures.jsonl"), breakerFile: dgBreaker });
-      const qc = commitAll(vaultRoot, gitDir, `quarterly digests: ${quarter.written} new, ${quarter.appended} appended`);
-      log({ quarterly: "done", ...quarter, commit: qc });
-      out.failed += quarter.failed;
+    // Then the quarterly and the yearly, each from the level below (MANAGER_QUARTERLY_DIGEST=1, MANAGER_YEARLY_DIGEST=1).
+    for (const [flag, name] of [["MANAGER_QUARTERLY_DIGEST", "quarterly"], ["MANAGER_YEARLY_DIGEST", "yearly"]]) {
+      if (env[flag] !== "1") continue;
+      const R = name === "quarterly" ? (await import("../quarterly.mjs")).quarterly : (await import("../yearly.mjs")).yearly;
+      const res = await R.run({ root, writers: dgWriters, prefix: dgPrefix, today, model: env.MANAGER_DIGEST_MODEL || model, routerUrl, failLog: path.join(gitDir, "digest-failures.jsonl"), breakerFile: dgBreaker });
+      const rc = commitAll(vaultRoot, gitDir, `${name} digests: ${res.written} new, ${res.appended} appended`);
+      log({ [name]: "done", ...res, commit: rc });
+      out.failed += res.failed;
     }
     if (!out.failed) { try { fs.writeFileSync(dgStamp, today); fs.rmSync(dgRetry, { force: true }); } catch { /* retry next pass */ } }
     else { try { fs.writeFileSync(dgRetry, String(Date.now() + 30 * 60e3)); } catch { /* best effort */ } }

@@ -1,5 +1,5 @@
 // Weekly digests: one file per ISO week (Monday start) per writer, one quoted block per day, written from that day's DAILY digest (never the raw
-// transcripts). The model cites daily lines by number; code turns them into the transcript links those lines carry, so a citation can never be invented.
+// transcripts). The model cites daily lines by number; code turns them into links to those lines (every level cites the level below), so a citation can never be invented.
 // The file is its own state: `covered` in the front matter says how many daily lines each day's block was made from. Append-only, like the dailies.
 import fs from "node:fs";
 import path from "node:path";
@@ -30,6 +30,35 @@ export function parseDaily(content) {
   for (const line of content.split("\n")) {
     const m = /^- (.+?)((?:\s+\[\[[^\]]+\]\])+)\s+\^(\d{3,})\s*$/.exec(line);
     if (m) out.push({ seq: Number(m[3]), text: m[1], links: m[2].match(/\[\[[^\]]+\]\]/g) });
+  }
+  return out;
+}
+
+/** The lines with `links` set to what the weekly cites: the daily digest line itself. */
+const cite = (lines, rel) => lines.map((l) => ({ ...l, links: [`[[${rel.replace(/\.md$/, "")}#^${String(l.seq).padStart(3, "0")}]]`] }));
+
+/** Existing weekly files that still cite transcripts: each run of links becomes the daily lines carrying them. A run with no match is left as it is. */
+export function relinkWeekly({ root, writers, prefix = "", map = currentMap(), write = false }) {
+  const out = { files: 0, changed: 0, links: 0, unmatched: 0 }, byFile = new Map();
+  for (const d of dailyDigests(root, writers, { map, prefix })) {
+    const abs = path.join(root, weeklyRel(map, weekOf(d.date).monday, d.writer));
+    if (fs.existsSync(abs)) (byFile.get(abs) ?? byFile.set(abs, []).get(abs)).push(d);
+  }
+  for (const [abs, digests] of byFile) {
+    const of = new Map();
+    for (const d of digests) for (const l of parseDaily(fs.readFileSync(path.join(root, d.rel), "utf8")))
+      for (const link of l.links) of.set(link, [...(of.get(link) ?? []), `[[${d.rel.replace(/\.md$/, "")}#^${String(l.seq).padStart(3, "0")}]]`]);
+    const before = fs.readFileSync(abs, "utf8");
+    const after = before.split("\n").map((line) => (!line.startsWith("> ") || line.startsWith("> ##") ? line : line.replace(/\[\[[^\]]+\]\](?: \[\[[^\]]+\]\])*/g, (run) => {
+      const links = run.match(/\[\[[^\]]+\]\]/g);
+      if (links.every((x) => x.startsWith(`[[${map.daily}/`))) return run;
+      const found = [...new Set(links.map((x) => of.get(x)?.[0]).filter(Boolean))];
+      if (!found.length) { out.unmatched++; return run; }
+      out.links += found.length;
+      return found.join(" ");
+    }))).join("\n");
+    out.files++;
+    if (after !== before) { out.changed++; if (write) fs.writeFileSync(abs, after); }
   }
   return out;
 }
@@ -165,7 +194,7 @@ export async function weekDay({ root, digest, model, routerUrl, map = currentMap
   const before = prev ?? (fs.existsSync(abs) ? fs.readFileSync(abs, "utf8") : null);
   const old = before ? parseWeekly(before) : { covered: {}, blocks: {} };
   const all = parseDaily(fs.readFileSync(path.join(root, digest.rel), "utf8")), have = old.blocks[w.id];
-  const lines = have ? all.filter((l) => l.seq > (old.covered[w.id] ?? 0)) : all, top = Math.max(0, ...all.map((l) => l.seq));
+  const lines = cite(have ? all.filter((l) => l.seq > (old.covered[w.id] ?? 0)) : all, digest.rel), top = Math.max(0, ...all.map((l) => l.seq));
   if (have && !lines.length) return { status: "unchanged", rel };
   let text = "", used = model, attempts = [];
   if (lines.length) {

@@ -227,7 +227,7 @@ per-conversation transcripts; `src/hygiene.mjs` and `src/lint.mjs` (`vault-lint`
 ## Weekly digests (built 2026-12-23, off unless `MANAGER_WEEKLY_DIGEST=1`)
 `src/weekly.mjs`, prompt `prompts/weekly.md`. One file per ISO week per writer: `<weekly>/YYYY/Week Beginning YYYY-MM-DD/<writer>.md`, one block per
 day: a quoted `## Monday YYYY-MM-DD` header and prose, then `^mon` ... `^sun`. The input is that day's daily digest, never the transcripts; the model
-cites daily lines and code copies their transcript links (at most 2 a sentence). More selective than the daily: at most 3 sentences and 75 words.
+cites daily lines and code links those lines (at most 2 a sentence). Every level cites the level below; only the daily cites transcripts. More selective than the daily: at most 3 sentences and 75 words.
 It runs right after the nightly dailies, oldest and newest pending day per writer. Late daily lines are added to the day's block; nothing written is
 rewritten. By hand: `cli.mjs weekly due|run|now [--all | --date D]` (`run` writes nothing).
 
@@ -244,3 +244,8 @@ By hand: `cli.mjs monthly due|run --month YYYY-MM|now [--all | --date D]` (`run`
 with id `^january` ... `^december`. The input is the month's monthly digest; code links the monthly file and week sections each sentence came from. At most
 5 sentences and 120 words a month. A month is written once it is over and the monthly has nothing left to write for it (in practice on the 1st); later monthly
 sentences are added. By hand: `cli.mjs quarterly due|run --quarter YYYY-Qn|now [--all | --date D]` (`run` writes nothing).
+
+### Yearly (built 2026-12-24, off unless `MANAGER_YEARLY_DIGEST=1`)
+`src/yearly.mjs`, prompt `prompts/yearly.md`; quarterly and yearly share `src/rollup.mjs`. One file per year per writer: `<yearly>/YYYY/<writer>.md`, one quoted
+section per quarter with id `^q1` ... `^q4`, citing the quarterly file's month sections. At most 5 sentences and 150 words a quarter. A quarter is written once it is
+over and both levels below have nothing left to write for it (in practice 1 January, April, July and October).

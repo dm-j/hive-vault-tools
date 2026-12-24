@@ -98,6 +98,13 @@ if (cmd === "read") {
     out({ today, ...r });
     if (r.failed) process.exit(1);
   } else { process.stderr.write("usage: cli.mjs weekly due|run|now [--all | --date D]\n"); process.exit(64); }
+} else if (cmd === "weekly-relink") {
+  // Once, after the change to "every level cites the level below": point existing weekly files at daily digest lines instead of transcripts. No model.
+  // --write to change the files; without it, only report.
+  const K = await import("./weekly.mjs");
+  const writers = (process.env.DIGEST_WRITERS ?? "").split(",").filter(Boolean), prefix = process.env.DIGEST_PREFIX ?? "";
+  if (!writers.length && !prefix) { process.stderr.write("DIGEST_WRITERS or DIGEST_PREFIX is required: a host digests only its own\n"); process.exit(64); }
+  out(K.relinkWeekly({ root: fs.realpathSync(root), writers, prefix, write: args.includes("--write") }));
 } else if (cmd === "monthly") {
   // Monthly digests from the weekly ones. due: what is pending. run --writer W --month YYYY-MM: print that whole month, write nothing.
   // now: the pass the manager runs after the weeklies; --all: every pending week section; --date D: the section holding that day.
@@ -121,28 +128,28 @@ if (cmd === "read") {
     out({ today, ...r });
     if (r.failed) process.exit(1);
   } else { process.stderr.write("usage: cli.mjs monthly due|run|now [--all | --date D]\n"); process.exit(64); }
-} else if (cmd === "quarterly") {
-  // Quarterly digests from the monthly ones. due | run --writer W --quarter YYYY-Qn (writes nothing) | now [--all | --date D].
-  const D = await import("./digest.mjs"), Q = await import("./quarterly.mjs");
+} else if (cmd === "quarterly" || cmd === "yearly") {
+  // The levels above the monthly. due | run --period 2026-Q3 (or 2026) [--writer W] (writes nothing) | now [--all | --date D].
+  const D = await import("./digest.mjs"), R = cmd === "quarterly" ? (await import("./quarterly.mjs")).quarterly : (await import("./yearly.mjs")).yearly;
   const [sub] = args, rr = fs.realpathSync(root), opt = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : undefined; };
   const writers = (process.env.DIGEST_WRITERS ?? "").split(",").filter(Boolean), prefix = process.env.DIGEST_PREFIX ?? "";
   if (!writers.length && !prefix) { process.stderr.write("DIGEST_WRITERS or DIGEST_PREFIX is required: a host digests only its own\n"); process.exit(64); }
   const model = process.env.DIGEST_MODEL || (process.env.MANAGER_MODEL ?? "role/cheap-worker"), routerUrl = process.env.ROUTER_URL ?? "http://prefixrouter:8787";
   const today = opt("--today") ?? D.todayIn(process.env.DIGEST_ZONE ?? "UTC");
-  if (sub === "due") out({ today, due: Q.pendingMonths(rr, writers, { prefix, today, all: true }).map((s) => ({ date: `${s.month}-01`, writer: s.writer })) });
+  if (sub === "due") out({ today, due: R.pending(rr, writers, { prefix, today, all: true }).map((s) => ({ date: R.firstDay(s.child), writer: s.writer })) });
   else if (sub === "run") {
-    const writer = opt("--writer") ?? writers[0], quarter = opt("--quarter");
-    if (!/^\d{4}-Q[1-4]$/.test(quarter ?? "")) { process.stderr.write("usage: cli.mjs quarterly run --quarter YYYY-Qn [--writer W]\n"); process.exit(64); }
-    const r = await Q.previewQuarter({ root: rr, writers, prefix, writer, quarter, today, model, routerUrl });
-    if (!r.markdown) { process.stderr.write("no monthly digest for that writer in that quarter\n"); process.exit(66); }
+    const writer = opt("--writer") ?? writers[0], period = opt("--period");
+    if (!R.periodRe.test(period ?? "")) { process.stderr.write(`usage: cli.mjs ${cmd} run --period ${cmd === "quarterly" ? "YYYY-Qn" : "YYYY"} [--writer W]\n`); process.exit(64); }
+    const r = await R.preview({ root: rr, writers, prefix, writer, period, today, model, routerUrl });
+    if (!r.markdown) { process.stderr.write("nothing below that period for that writer\n"); process.exit(66); }
     process.stdout.write(r.markdown);
     if (r.failures.length) { process.stderr.write(JSON.stringify(r.failures) + "\n"); process.exit(1); }
   } else if (sub === "now") {
     const failLog = process.env.DIGEST_STATE ? path.join(path.dirname(process.env.DIGEST_STATE), "digest-failures.jsonl") : undefined;
-    const r = await Q.runQuarterly({ root: rr, writers, prefix, today, model, routerUrl, all: args.includes("--all"), date: opt("--date"), failLog });
+    const r = await R.run({ root: rr, writers, prefix, today, model, routerUrl, all: args.includes("--all"), date: opt("--date"), failLog });
     out({ today, ...r });
     if (r.failed) process.exit(1);
-  } else { process.stderr.write("usage: cli.mjs quarterly due|run|now [--all | --date D]\n"); process.exit(64); }
+  } else { process.stderr.write(`usage: cli.mjs ${cmd} due|run|now [--all | --date D]\n`); process.exit(64); }
 } else if (cmd === "ask") {
   const { runAsk } = await import("./briefing/brief.mjs");
   const opt = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : undefined; };
