@@ -223,3 +223,10 @@ per-conversation transcripts; `src/hygiene.mjs` and `src/lint.mjs` (`vault-lint`
 * **By hand:** `DIGEST_PREFIX=hive-maple [DIGEST_STATE=<ledger file>] [DIGEST_ZONE=...] node src/cli.mjs digest now [--today YYYY-MM-DD]` runs the nightly pass once and WRITES the digests
   (the other subcommands write nothing). Stop the manager first if `DIGEST_STATE` is the manager's own ledger.
 * Also fixed: the modules that found their own directory with `new URL(import.meta.url).pathname` broke on Windows (`C:\C:\...`); they use `fileURLToPath` now (all 9 digest tests ran here).
+
+## Weekly digests (built 2026-12-23, off unless `MANAGER_WEEKLY_DIGEST=1`)
+`src/weekly.mjs`, prompt `prompts/weekly.md`. One file per ISO week per writer: `<weekly>/YYYY/Week Beginning YYYY-MM-DD/<writer>.md`, one block per
+day: a quoted `## Monday YYYY-MM-DD` header and prose, then `^mon` ... `^sun`. The input is that day's daily digest, never the transcripts; the model
+cites daily lines and code copies their transcript links (at most 4 a sentence). More selective than the daily: at most 5 sentences and 120 words.
+It runs right after the nightly dailies, oldest and newest pending day per writer. Late daily lines are added to the day's block; nothing written is
+rewritten. By hand: `cli.mjs weekly due|run|now [--all | --date D]` (`run` writes nothing).
