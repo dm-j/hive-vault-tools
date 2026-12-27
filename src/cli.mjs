@@ -2,7 +2,7 @@
 // Usage:
 //   VAULT_ROOT=/vault node src/cli.mjs brief  < request.json   (request: {turns, briefings, hint})
 //   VAULT_ROOT=/vault node src/cli.mjs ask "question" [--ask-as "David's wife"] [--detail bullets|medium|high]   cited answer from the vault (perspective only; never limits what is searched)
-//   DIGEST_WRITERS=w1,w2 [DIGEST_ZONE=America/Chicago] node src/cli.mjs digest due|now|run|compare   daily digests of THIS host's writers only (run/compare: --writer W --date D [--variant V | --variants a,b] [--out FILE|DIR]; writes nothing into the vault)
+//   DIGEST_WRITERS=w1,w2 [DIGEST_ZONE=America/Chicago] node src/cli.mjs digest due|now|full|run|compare   daily digests of THIS host's writers only (run/compare: --writer W --date D [--variant V | --variants a,b] [--out FILE|DIR]; writes nothing into the vault)
 //   VAULT_ROOT=/vault node src/cli.mjs read '[[Note#^block]]'
 //   VAULT_ROOT=/vault node src/cli.mjs search "words"
 //   VAULT_ROOT=/vault INSTANCE=<writer-id> node src/cli.mjs append  < message.json   (transcript producer; no model)
@@ -70,12 +70,27 @@ if (cmd === "read") {
     if (stateFile) fs.writeFileSync(stateFile, JSON.stringify(ledger));
     out({ today, ...r });
     if (r.failed) process.exit(1);
+  } else if (sub === "full") {
+    // Backfill: every level, one day at a time, oldest first (src/digest-full.mjs). WRITES into the vault. Stop the nightly digester first.
+    // Stops at the first failure; run it again to carry on. Optional: --today YYYY-MM-DD. DIGEST_STATE is saved after every day.
+    const { runFull } = await import("./digest-full.mjs");
+    let ledger = {}; const stateFile = process.env.DIGEST_STATE;
+    if (stateFile) { try { ledger = JSON.parse(fs.readFileSync(stateFile, "utf8")); } catch { /* none yet */ } }
+    const today = opt("--today") ?? D.todayIn(process.env.DIGEST_ZONE ?? "UTC");
+    const failLog = process.env.DIGEST_FAILURES ?? (stateFile ? path.join(path.dirname(stateFile), "digest-failures.jsonl") : undefined);
+    const onDay = ({ date, n, of, ok }) => {
+      if (stateFile) fs.writeFileSync(stateFile, JSON.stringify(ledger));
+      process.stderr.write(`${date} (${n}/${of}) ${ok ? "done" : "FAILED"}\n`);
+    };
+    const r = await runFull({ root: rr, writers, prefix, ledger, today, model, routerUrl, failLog, onDay });
+    out({ today, ...r });
+    if (r.stoppedAt) process.exit(1);
   } else if (sub === "failures") {
     // The failure history the nightly job and `now` keep (one line per failed attempt). --hours N (default 24). Prints a list, newest last.
     const file = process.env.DIGEST_FAILURES ?? (process.env.DIGEST_STATE ? path.join(path.dirname(process.env.DIGEST_STATE), "digest-failures.jsonl") : "/nonexistent");
     const rows = D.recentFailures(file, Number(opt("--hours") ?? 24) * 3600e3);
     out({ file, hours: Number(opt("--hours") ?? 24), count: rows.length, final: rows.filter((r) => r.final).length, failures: rows });
-  } else { process.stderr.write("usage: cli.mjs digest due|run|compare|now|failures\n"); process.exit(64); }
+  } else { process.stderr.write("usage: cli.mjs digest due|run|compare|now|full|failures\n"); process.exit(64); }
 } else if (cmd === "weekly") {
   // Weekly digests from the daily ones. due: what is pending. run --writer W --date D: print that whole week, write nothing.
   // now: the pass the manager runs after the dailies (oldest and newest pending day per writer); --all: every pending day.

@@ -67,6 +67,19 @@ function mergeTranscript(dest, text) {
   if (add) fs.appendFileSync(dest, (old.endsWith("\n\n") ? "" : old.endsWith("\n") ? "\n" : "\n\n") + add);
 }
 
+/** A run killed while sealing can leave a live file renamed aside, where nothing would see it. Put any back (one digester at a time). */
+export function recoverSealing(root, map = currentMap()) {
+  const walk = (dir) => {
+    let entries = []; try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      const p = path.join(dir, e.name), left = e.isFile() && /^\.(.+\.md)\.sealing$/.exec(e.name);
+      if (e.isDirectory()) walk(p);
+      else if (left) { mergeTranscript(path.join(dir, left[1]), fs.readFileSync(p, "utf8")); fs.rmSync(p); }
+    }
+  };
+  walk(path.join(root, map.live));
+}
+
 /**
  * Move the day's live files into the archive. Returns { day, undo }: the day with archive paths, and a function that puts everything
  * back (for a digest that failed: the day must stay searchable). A file is renamed aside before it is read, so a message appended
@@ -391,11 +404,12 @@ export async function digestDay({ root, day, variant = DEFAULT_VARIANT, model, r
  * One night's pass for this host's writers: the oldest and newest undigested day per writer (dueDays), each through digestDay. Updates `ledger`
  * in place. A transcript whose digested history changed becomes an open Registry question (once) and is never touched. Returns counts.
  */
-export async function runNightly({ root, writers, prefix = "", ledger, today, variant = DEFAULT_VARIANT, model, routerUrl, map = currentMap(), open = realOpen, now = new Date(), failLog, backoffMs, sleep, breakerFile, breakerMs = 15 * 60e3 }) {
+export async function runNightly({ root, writers, prefix = "", ledger, today, variant = DEFAULT_VARIANT, model, routerUrl, map = currentMap(), open = realOpen, now = new Date(), failLog, backoffMs, sleep, breakerFile, breakerMs = 15 * 60e3, date }) {
+  recoverSealing(root, map);
   const nowMs = now.getTime(), breaker = breakerFile ? loadBreaker(breakerFile) : {}, skipModels = new Set(Object.entries(breaker).filter(([, v]) => Date.parse(v.until) > nowMs).map(([k]) => k));
   const wasOpen = new Set(skipModels); let dirty = false;
   const { days, foreign } = writerDays(root, writers, { map, prefix }), out = { written: 0, appended: 0, unchanged: 0, changed: 0, failed: 0, foreign: foreign.length, failures: [] };
-  for (const day of dueDays(root, days, ledger, { today })) {
+  for (const day of dueDays(root, date ? days.filter((d) => d.date === date) : days, ledger, { today })) {
     const sealed = sealDay(root, day, map);
     let r;
     try { r = await digestDay({ root, day: sealed.day, variant, model, routerUrl, map, open, now, backoffMs, sleep, skipModels }); }
