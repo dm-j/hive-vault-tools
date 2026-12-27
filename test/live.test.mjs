@@ -16,7 +16,7 @@ import { walk } from "../src/lint.mjs";
 const map = currentMap();
 const LIVE = "Journal/Live/2026/11/10/w/c.md", ARCHIVE = "Journal/Transcripts/2026/11/10/w/c.md";
 const msg = (body, time = "10:00:00") => ({ instance: "w", conversation: "c", from: "David", ts: `2026-11-10T${time}+00:00`, body });
-const mk = () => fs.mkdtempSync(path.join(os.tmpdir(), "live-"));
+const mk = () => { const root = fs.mkdtempSync(path.join(os.tmpdir(), "live-")); fs.writeFileSync(path.join(root, ".stignore"), "(?d)DIGEST-ON-THIS-MACHINE.txt\n"); return root; };
 const has = (root, rel) => fs.existsSync(path.join(root, rel));
 const read = (root, rel) => fs.readFileSync(path.join(root, rel), "utf8");
 const open = (ok, ref = 1) => async ({ factory }) => {

@@ -10,7 +10,7 @@ import { writerDays } from "../src/digest.mjs";
 import { currentMap } from "../src/vault-map.mjs";
 
 const map = currentMap();
-const mk = () => fs.mkdtempSync(path.join(os.tmpdir(), "full-"));
+const mk = () => { const root = fs.mkdtempSync(path.join(os.tmpdir(), "full-")); fs.writeFileSync(path.join(root, ".stignore"), "(?d)DIGEST-ON-THIS-MACHINE.txt\n"); return root; };
 const say = (root, date, body) => appendMessage(root, { instance: "w", conversation: "c", from: "David", ts: `${date}T10:00:00+00:00`, body });
 const model = (calls, broken = () => false) => async ({ tools, factory }) => {
   const reg = {}; factory({ registerTool: (t) => (reg[t.name] = t) });

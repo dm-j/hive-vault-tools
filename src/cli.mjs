@@ -69,10 +69,13 @@ if (cmd === "read") {
     const r = await D.runNightly({ root: rr, writers, prefix, ledger, today, variant: opt("--variant") ?? D.DEFAULT_VARIANT, model, routerUrl, failLog });
     if (stateFile) fs.writeFileSync(stateFile, JSON.stringify(ledger));
     out({ today, ...r });
+    if (r.blocked) { process.stderr.write(r.blocked + "\n"); process.exit(78); }
     if (r.failed) process.exit(1);
   } else if (sub === "claim") {
     // Mark every transcript folder of these writers, present on this machine now, as digested HERE (claim.mjs). Run on ONE machine per writer.
-    out(D.claimAll(rr, writers, { prefix }));
+    const r = D.claimAll(rr, writers, { prefix });
+    out(r);
+    if (r.blocked) { process.stderr.write(r.blocked + "\n"); process.exit(78); }
   } else if (sub === "full") {
     // Backfill: every level, one day at a time, oldest first (src/digest-full.mjs). WRITES into the vault. Stop the nightly digester first.
     // Stops at the first failure; run it again to carry on. Optional: --today YYYY-MM-DD. DIGEST_STATE is saved after every day.
@@ -87,6 +90,7 @@ if (cmd === "read") {
     };
     const r = await runFull({ root: rr, writers, prefix, ledger, today, model, routerUrl, failLog, onDay });
     out({ today, ...r });
+    if (r.blocked) { process.stderr.write(r.blocked + "\n"); process.exit(78); }
     if (r.stoppedAt) process.exit(1);
   } else if (sub === "failures") {
     // The failure history the nightly job and `now` keep (one line per failed attempt). --hours N (default 24). Prints a list, newest last.

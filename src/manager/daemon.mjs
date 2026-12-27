@@ -153,6 +153,11 @@ export async function main(env = process.env) {
     const root = fs.realpathSync(vaultRoot), { commitAll } = await import("./git.mjs");
     let ledger = {}; try { ledger = JSON.parse(fs.readFileSync(dgLedger, "utf8")); } catch { /* none yet */ }
     const out = await D.runNightly({ root, writers: dgWriters, prefix: dgPrefix, ledger, today, variant: dgVariant, model: env.MANAGER_DIGEST_MODEL || model, routerUrl, failLog: path.join(gitDir, "digest-failures.jsonl"), breakerFile: dgBreaker });
+    if (out.blocked) { // not done for today: look again in half an hour
+      log({ digest: "blocked", reason: out.blocked });
+      try { fs.writeFileSync(dgRetry, String(Date.now() + 30 * 60e3)); } catch { /* best effort */ }
+      return;
+    }
     try { fs.writeFileSync(dgLedger, JSON.stringify(ledger)); } catch { /* retried next day */ }
     const c = commitAll(vaultRoot, gitDir, `digests: ${out.written} new, ${out.appended} appended`);
     log({ digest: "done", ...out, commit: c });

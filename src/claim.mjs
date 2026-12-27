@@ -24,3 +24,29 @@ export function claim(dir) {
   fs.mkdirSync(dir, { recursive: true });
   try { fs.writeFileSync(path.join(dir, MARKER), TEXT, { flag: "wx" }); return true; } catch (e) { if (e.code === "EEXIST") return false; throw e; }
 }
+
+export const IGNORE_LINE = `(?d)${MARKER}`;
+
+/** Does this ignore file (with anything it #includes) ignore the marker everywhere? Syncthing takes the first pattern that matches, so the line must come before any "!" exception. */
+function ignores(file, seen = new Set()) {
+  if (seen.has(file)) return null;
+  seen.add(file);
+  let text; try { text = fs.readFileSync(file, "utf8"); } catch { return null; }
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line.startsWith("#include ")) {
+      const found = ignores(path.resolve(path.dirname(file), line.slice(9).trim()), seen);
+      if (found !== null) return found;
+    } else if (line.startsWith("!")) return false;
+    else if (line.replace(/^(\(\?[di]\))+/, "") === MARKER) return true;
+  }
+  return null;
+}
+
+/** null when it is safe to claim and digest; otherwise what is wrong and what to do about it. */
+export function ignoreProblem(root) {
+  if (ignores(path.join(root, ".stignore")) === true) return null;
+  return `Digests are stopped on this machine: the vault's .stignore does not ignore ${MARKER}, so Syncthing could copy the marker and two machines would digest the same transcripts. `
+    + `Add this line to ${path.join(root, ".stignore")} (above any line starting with "!") on every machine, even one that does not sync: ${IGNORE_LINE}. `
+    + `Then run "digest claim" on the one machine that should digest the folders written meanwhile.`;
+}

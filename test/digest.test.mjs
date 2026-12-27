@@ -10,6 +10,7 @@ import { currentMap } from "../src/vault-map.mjs";
 const T = (who, ts, body, id) => `> **${who} — ${ts}**\n> ${body}\n\n^${id}\n\n`;
 const mk = () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "dig-")), map = currentMap();
+  fs.writeFileSync(path.join(root, ".stignore"), "(?d)DIGEST-ON-THIS-MACHINE.txt\n");
   const w = (date, writer, name, content) => { const [y, m, d] = date.split("-"); const f = path.join(root, map.transcripts, y, m, d, writer, name); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, content); claim(path.dirname(f)); return f; };
   return { root, map, w };
 };

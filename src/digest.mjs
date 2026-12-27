@@ -1,7 +1,8 @@
 // Daily digests of a host's OWN agents' transcripts. Pure helpers (no model here except runDigest through an injected `open`):
 // which writer-days exist and are due, parsing a transcript into numbered blocks, the validator, and rendering with real wikilinks.
 // The model cites blocks by number; code turns numbers into `[[transcript#^block-id]]`, so a citation can never be invented.
-import { claim, isClaimed } from "./claim.mjs";
+import { claim, isClaimed, ignoreProblem } from "./claim.mjs";
+import os from "node:os";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -64,10 +65,24 @@ export function writerDays(root, writers, { map = currentMap(), prefix = "" } = 
 }
 
 /** The writers with a transcript day claimed by this machine: the levels above the daily are built only for these. */
-export const ownedWriters = (root, writers, prefix = "", map = currentMap()) => [...new Set(writerDays(root, writers, { map, prefix }).days.map((d) => d.writer))];
+export const ownedWriters = (root, writers, prefix = "", map = currentMap()) => (ignoreProblem(root) ? [] : [...new Set(writerDays(root, writers, { map, prefix }).days.map((d) => d.writer))]);
+
+/** While digests are stopped, say so in the vault, where the owner and the agent will see it; take the note away once fixed. */
+export function noteIgnoreProblem(root, map = currentMap(), now = new Date()) {
+  const host = os.hostname().toLowerCase().replace(/[^a-z0-9-]+/g, "-"), id = `q-digest-stignore-${host}`;
+  const file = path.join(root, map.registry, "Questions", `${id.slice(2)}.md`), problem = ignoreProblem(root);
+  if (!problem) fs.rmSync(file, { force: true });
+  else if (!fs.existsSync(file)) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, renderFrontmatter({ id, kind: "question", status: "open", created: stamp(now), source: "digest" }) + `# Digests are stopped on ${host}\n\n${problem}\n`);
+  }
+  return problem;
+}
 
 /** Claim every transcript folder of these writers that exists here now (folders from before the marker, or a handover). */
 export function claimAll(root, writers, { map = currentMap(), prefix = "" } = {}) {
+  const blocked = ignoreProblem(root);
+  if (blocked) return { claimed: 0, folders: [], blocked };
   const seen = writerDays(root, writers, { map, prefix }), folders = [];
   for (const { date, writer } of [...seen.days, ...seen.unclaimed]) {
     for (const role of ["live", "transcripts"]) {
@@ -428,6 +443,8 @@ export async function digestDay({ root, day, variant = DEFAULT_VARIANT, model, r
  * in place. A transcript whose digested history changed becomes an open Registry question (once) and is never touched. Returns counts.
  */
 export async function runNightly({ root, writers, prefix = "", ledger, today, variant = DEFAULT_VARIANT, model, routerUrl, map = currentMap(), open = realOpen, now = new Date(), failLog, backoffMs, sleep, breakerFile, breakerMs = 15 * 60e3, date }) {
+  const blocked = noteIgnoreProblem(root, map, now);
+  if (blocked) return { blocked, written: 0, appended: 0, unchanged: 0, changed: 0, failed: 0, foreign: 0, unclaimed: 0, failures: [] };
   recoverSealing(root, map);
   const nowMs = now.getTime(), breaker = breakerFile ? loadBreaker(breakerFile) : {}, skipModels = new Set(Object.entries(breaker).filter(([, v]) => Date.parse(v.until) > nowMs).map(([k]) => k));
   const wasOpen = new Set(skipModels); let dirty = false;

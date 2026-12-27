@@ -1,7 +1,7 @@
 // Backfill every level in order: one day at a time, oldest first. After each day's daily digest, the weekly, monthly, quarterly and yearly
 // passes run as if it were the following morning, so each writes only periods that are by then complete. Stops at the first failure, so a
 // higher level is never built over a gap; running it again carries on (the digest files and the ledger are the state).
-import { writerDays, ownedWriters, runNightly, recoverSealing } from "./digest.mjs";
+import { writerDays, ownedWriters, runNightly, recoverSealing, noteIgnoreProblem } from "./digest.mjs";
 import { runWeekly } from "./weekly.mjs";
 import { runMonthly } from "./monthly.mjs";
 import { quarterly } from "./quarterly.mjs";
@@ -12,6 +12,8 @@ const after = (date) => new Date(Date.parse(date + "T00:00:00Z") + 86400e3).toIS
 const LEVELS = [["week", runWeekly], ["month", runMonthly], ["quarter", quarterly.run], ["year", yearly.run]];
 
 export async function runFull({ root, writers, prefix = "", ledger, today, model, routerUrl, map = currentMap(), open, failLog, backoffMs, sleep, onDay = () => {} }) {
+  const blocked = noteIgnoreProblem(root, map);
+  if (blocked) return { blocked, days: 0, stoppedAt: "start", failures: [] };
   recoverSealing(root, map);
   const seen = writerDays(root, writers, { map, prefix });
   const dates = [...new Set(seen.days.map((d) => d.date))].filter((d) => d < today).sort();
