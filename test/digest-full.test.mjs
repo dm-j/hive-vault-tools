@@ -61,3 +61,18 @@ test("a file left renamed aside by a killed run is put back and digested", async
   assert.equal(r.day.written, 1);
   assert.ok(fs.existsSync(path.join(root, "Journal/Transcripts/2026/03/30/w/c.md")) && !fs.existsSync(path.join(live, ".c.md.sealing")));
 });
+
+test("the weekly grows daily; the monthly gains a section at week end or month end, so a split week has one in each month", async () => {
+  const root = mk(), seen = [];
+  // Monday 30 March to Sunday 5 April 2026: one week, two months
+  for (const d of ["2026-03-30", "2026-03-31", "2026-04-01", "2026-04-05"]) say(root, d, "The heron came back.");
+  const read = (rel) => (fs.existsSync(path.join(root, rel)) ? fs.readFileSync(path.join(root, rel), "utf8") : "");
+  const week = `${map.weekly}/2026/Week Beginning 2026-03-30/w.md`, march = `${map.monthly}/2026/2026-03/w.md`, april = `${map.monthly}/2026/2026-04/w.md`;
+  await run(root, [], { onDay: ({ date }) => seen.push([date, (read(week).match(/^\^(mon|tue|wed|sun)$/gm) ?? []).length, /week-2026-03-30/.test(read(march)), /week-2026-03-30/.test(read(april))]) });
+  assert.deepEqual(seen, [
+    ["2026-03-30", 1, false, false],
+    ["2026-03-31", 2, true, false],   // March ends mid-week: its part of the week is written now
+    ["2026-04-01", 3, true, false],
+    ["2026-04-05", 4, true, true],    // Sunday: April's part of the same week
+  ]);
+});
