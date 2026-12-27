@@ -2,7 +2,7 @@
 // Usage:
 //   VAULT_ROOT=/vault node src/cli.mjs brief  < request.json   (request: {turns, briefings, hint})
 //   VAULT_ROOT=/vault node src/cli.mjs ask "question" [--ask-as "David's wife"] [--detail bullets|medium|high]   cited answer from the vault (perspective only; never limits what is searched)
-//   DIGEST_WRITERS=w1,w2 [DIGEST_ZONE=America/Chicago] node src/cli.mjs digest due|now|full|run|compare   daily digests of THIS host's writers only (run/compare: --writer W --date D [--variant V | --variants a,b] [--out FILE|DIR]; writes nothing into the vault)
+//   DIGEST_WRITERS=w1,w2 [DIGEST_ZONE=America/Chicago] node src/cli.mjs digest due|now|full|claim|run|compare   daily digests of THIS host's writers only (run/compare: --writer W --date D [--variant V | --variants a,b] [--out FILE|DIR]; writes nothing into the vault)
 //   VAULT_ROOT=/vault node src/cli.mjs read '[[Note#^block]]'
 //   VAULT_ROOT=/vault node src/cli.mjs search "words"
 //   VAULT_ROOT=/vault INSTANCE=<writer-id> node src/cli.mjs append  < message.json   (transcript producer; no model)
@@ -36,11 +36,11 @@ if (cmd === "read") {
   const writers = (process.env.DIGEST_WRITERS ?? "").split(",").filter(Boolean);
   const prefix = process.env.DIGEST_PREFIX ?? "";
   if (!writers.length && !prefix) { process.stderr.write("DIGEST_WRITERS (the writer ids of the agents on THIS host) or DIGEST_PREFIX (this host and tenant, e.g. hive-maple) is required: a host digests only its own\n"); process.exit(64); }
-  const { days, foreign } = D.writerDays(rr, writers, { prefix });
+  const { days, foreign, unclaimed } = D.writerDays(rr, writers, { prefix });
   const model = process.env.DIGEST_MODEL || (process.env.MANAGER_MODEL ?? "role/cheap-worker"), routerUrl = process.env.ROUTER_URL ?? "http://prefixrouter:8787";   // DIGEST_MODEL may be a chain: "a=>b"
   if (sub === "due") {
     let ledger = {}; try { ledger = JSON.parse(fs.readFileSync(process.env.DIGEST_STATE ?? "/nonexistent", "utf8")); } catch { /* none */ }
-    out({ writers, prefix, foreignWritersIgnored: foreign, due: D.dueDays(rr, days, ledger, { today: opt("--today") ?? D.todayIn(process.env.DIGEST_ZONE ?? "UTC") }).map((d) => ({ date: d.date, writer: d.writer, files: d.files.length })) });
+    out({ writers, prefix, foreignWritersIgnored: foreign, unclaimedDays: unclaimed.length, due: D.dueDays(rr, days, ledger, { today: opt("--today") ?? D.todayIn(process.env.DIGEST_ZONE ?? "UTC") }).map((d) => ({ date: d.date, writer: d.writer, files: d.files.length })) });
   } else if (sub === "run" || sub === "compare") {
     const writer = opt("--writer") ?? writers[0] ?? days[0]?.writer, date = opt("--date");
     const own = [...new Set(days.map((d) => d.writer))];
@@ -70,6 +70,9 @@ if (cmd === "read") {
     if (stateFile) fs.writeFileSync(stateFile, JSON.stringify(ledger));
     out({ today, ...r });
     if (r.failed) process.exit(1);
+  } else if (sub === "claim") {
+    // Mark every transcript folder of these writers, present on this machine now, as digested HERE (claim.mjs). Run on ONE machine per writer.
+    out(D.claimAll(rr, writers, { prefix }));
   } else if (sub === "full") {
     // Backfill: every level, one day at a time, oldest first (src/digest-full.mjs). WRITES into the vault. Stop the nightly digester first.
     // Stops at the first failure; run it again to carry on. Optional: --today YYYY-MM-DD. DIGEST_STATE is saved after every day.
@@ -90,7 +93,7 @@ if (cmd === "read") {
     const file = process.env.DIGEST_FAILURES ?? (process.env.DIGEST_STATE ? path.join(path.dirname(process.env.DIGEST_STATE), "digest-failures.jsonl") : "/nonexistent");
     const rows = D.recentFailures(file, Number(opt("--hours") ?? 24) * 3600e3);
     out({ file, hours: Number(opt("--hours") ?? 24), count: rows.length, final: rows.filter((r) => r.final).length, failures: rows });
-  } else { process.stderr.write("usage: cli.mjs digest due|run|compare|now|full|failures\n"); process.exit(64); }
+  } else { process.stderr.write("usage: cli.mjs digest due|run|compare|now|full|claim|failures\n"); process.exit(64); }
 } else if (cmd === "weekly") {
   // Weekly digests from the daily ones. due: what is pending. run --writer W --date D: print that whole week, write nothing.
   // now: the pass the manager runs after the dailies (oldest and newest pending day per writer); --all: every pending day.
@@ -109,7 +112,7 @@ if (cmd === "read") {
     if (r.failures.length) { process.stderr.write(JSON.stringify(r.failures) + "\n"); process.exit(1); }
   } else if (sub === "now") {
     const failLog = process.env.DIGEST_STATE ? path.join(path.dirname(process.env.DIGEST_STATE), "digest-failures.jsonl") : undefined;
-    const r = await K.runWeekly({ root: rr, writers, prefix, today, model, routerUrl, all, date: opt("--date"), failLog });
+    const r = await K.runWeekly({ root: rr, writers: D.ownedWriters(rr, writers, prefix), today, model, routerUrl, all, date: opt("--date"), failLog });
     out({ today, ...r });
     if (r.failed) process.exit(1);
   } else { process.stderr.write("usage: cli.mjs weekly due|run|now [--all | --date D]\n"); process.exit(64); }
@@ -139,7 +142,7 @@ if (cmd === "read") {
     if (r.failures.length) { process.stderr.write(JSON.stringify(r.failures) + "\n"); process.exit(1); }
   } else if (sub === "now") {
     const failLog = process.env.DIGEST_STATE ? path.join(path.dirname(process.env.DIGEST_STATE), "digest-failures.jsonl") : undefined;
-    const r = await M.runMonthly({ root: rr, writers, prefix, today, model, routerUrl, all: args.includes("--all"), date: opt("--date"), failLog });
+    const r = await M.runMonthly({ root: rr, writers: D.ownedWriters(rr, writers, prefix), today, model, routerUrl, all: args.includes("--all"), date: opt("--date"), failLog });
     out({ today, ...r });
     if (r.failed) process.exit(1);
   } else { process.stderr.write("usage: cli.mjs monthly due|run|now [--all | --date D]\n"); process.exit(64); }
@@ -161,7 +164,7 @@ if (cmd === "read") {
     if (r.failures.length) { process.stderr.write(JSON.stringify(r.failures) + "\n"); process.exit(1); }
   } else if (sub === "now") {
     const failLog = process.env.DIGEST_STATE ? path.join(path.dirname(process.env.DIGEST_STATE), "digest-failures.jsonl") : undefined;
-    const r = await R.run({ root: rr, writers, prefix, today, model, routerUrl, all: args.includes("--all"), date: opt("--date"), failLog });
+    const r = await R.run({ root: rr, writers: D.ownedWriters(rr, writers, prefix), today, model, routerUrl, all: args.includes("--all"), date: opt("--date"), failLog });
     out({ today, ...r });
     if (r.failed) process.exit(1);
   } else { process.stderr.write(`usage: cli.mjs ${cmd} due|run|now [--all | --date D]\n`); process.exit(64); }

@@ -8,6 +8,7 @@
 //
 //   ^lumen--dmj-20261116t071500-0600
 // The subject is a cue for search, never shown to the user. Times are local with their UTC offset.
+import { claim } from "./claim.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { currentMap, DEFAULT_MAP } from "./vault-map.mjs";
@@ -122,6 +123,8 @@ export function appendMessage(vaultRoot, msg, opts = {}) {
     id = `${base}-${n}`;
   }
   const block = renderBlock({ ...fields, id });
+  // A writer folder made here is digested here; an existing one keeps whatever it says.
+  if (conversation != null && !fs.existsSync(path.dirname(abs))) claim(path.dirname(abs));
   fs.mkdirSync(path.dirname(abs), { recursive: true });
   let prefix = "";
   if (existing === null) {

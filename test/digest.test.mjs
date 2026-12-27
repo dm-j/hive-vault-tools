@@ -1,4 +1,5 @@
 import test from "node:test";
+import { claim } from "../src/claim.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -9,7 +10,7 @@ import { currentMap } from "../src/vault-map.mjs";
 const T = (who, ts, body, id) => `> **${who} — ${ts}**\n> ${body}\n\n^${id}\n\n`;
 const mk = () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "dig-")), map = currentMap();
-  const w = (date, writer, name, content) => { const [y, m, d] = date.split("-"); const f = path.join(root, map.transcripts, y, m, d, writer, name); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, content); return f; };
+  const w = (date, writer, name, content) => { const [y, m, d] = date.split("-"); const f = path.join(root, map.transcripts, y, m, d, writer, name); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, content); claim(path.dirname(f)); return f; };
   return { root, map, w };
 };
 const body = (n) => "---\ntype: transcript\n---\n\n# T\n\n" + T("David", "2026-08-29T00:05:55-05:00", "Pound class at 8am.", "d-" + n) + T("Lumen", "2026-08-29T00:07:47-05:00", "Set a reminder for 7:45.", "l-" + n);

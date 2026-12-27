@@ -159,7 +159,7 @@ export async function main(env = process.env) {
     // The weekly pass follows the dailies it reads (MANAGER_WEEKLY_DIGEST=1; off unless the deployment says so).
     if (env.MANAGER_WEEKLY_DIGEST === "1") {
       const K = await import("../weekly.mjs");
-      const week = await K.runWeekly({ root, writers: dgWriters, prefix: dgPrefix, today, model: env.MANAGER_DIGEST_MODEL || model, routerUrl, failLog: path.join(gitDir, "digest-failures.jsonl"), breakerFile: dgBreaker });
+      const week = await K.runWeekly({ root, writers: D.ownedWriters(root, dgWriters, dgPrefix), today, model: env.MANAGER_DIGEST_MODEL || model, routerUrl, failLog: path.join(gitDir, "digest-failures.jsonl"), breakerFile: dgBreaker });
       const wc = commitAll(vaultRoot, gitDir, `weekly digests: ${week.written} new, ${week.appended} appended`);
       log({ weekly: "done", ...week, commit: wc });
       out.failed += week.failed;
@@ -167,7 +167,7 @@ export async function main(env = process.env) {
     // The monthly pass follows the weeklies it reads (MANAGER_MONTHLY_DIGEST=1; off unless the deployment says so).
     if (env.MANAGER_MONTHLY_DIGEST === "1") {
       const M = await import("../monthly.mjs");
-      const month = await M.runMonthly({ root, writers: dgWriters, prefix: dgPrefix, today, model: env.MANAGER_DIGEST_MODEL || model, routerUrl, failLog: path.join(gitDir, "digest-failures.jsonl"), breakerFile: dgBreaker });
+      const month = await M.runMonthly({ root, writers: D.ownedWriters(root, dgWriters, dgPrefix), today, model: env.MANAGER_DIGEST_MODEL || model, routerUrl, failLog: path.join(gitDir, "digest-failures.jsonl"), breakerFile: dgBreaker });
       const mc = commitAll(vaultRoot, gitDir, `monthly digests: ${month.written} new, ${month.appended} appended`);
       log({ monthly: "done", ...month, commit: mc });
       out.failed += month.failed;
@@ -176,7 +176,7 @@ export async function main(env = process.env) {
     for (const [flag, name] of [["MANAGER_QUARTERLY_DIGEST", "quarterly"], ["MANAGER_YEARLY_DIGEST", "yearly"]]) {
       if (env[flag] !== "1") continue;
       const R = name === "quarterly" ? (await import("../quarterly.mjs")).quarterly : (await import("../yearly.mjs")).yearly;
-      const res = await R.run({ root, writers: dgWriters, prefix: dgPrefix, today, model: env.MANAGER_DIGEST_MODEL || model, routerUrl, failLog: path.join(gitDir, "digest-failures.jsonl"), breakerFile: dgBreaker });
+      const res = await R.run({ root, writers: D.ownedWriters(root, dgWriters, dgPrefix), today, model: env.MANAGER_DIGEST_MODEL || model, routerUrl, failLog: path.join(gitDir, "digest-failures.jsonl"), breakerFile: dgBreaker });
       const rc = commitAll(vaultRoot, gitDir, `${name} digests: ${res.written} new, ${res.appended} appended`);
       log({ [name]: "done", ...res, commit: rc });
       out.failed += res.failed;

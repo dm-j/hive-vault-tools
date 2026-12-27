@@ -39,7 +39,7 @@ test("sealing moves the day first, so the digest cites the archive", async () =>
   const digest = read(root, `${map.daily}/2026/11/10/w.md`);
   assert.match(digest, /\[\[Journal\/Transcripts\/2026\/11\/10\/w\/c#\^/);
   assert.doesNotMatch(digest, /Journal\/Live/);
-  assert.deepEqual(fs.readdirSync(path.dirname(path.join(root, LIVE))), [], "nothing left aside");
+  assert.deepEqual(fs.readdirSync(path.dirname(path.join(root, LIVE))), ["DIGEST-ON-THIS-MACHINE.txt"], "nothing left aside");
 });
 
 test("a failed digest leaves the day live and searchable", async () => {

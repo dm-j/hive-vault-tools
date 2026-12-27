@@ -1,6 +1,7 @@
 // Daily digests of a host's OWN agents' transcripts. Pure helpers (no model here except runDigest through an injected `open`):
 // which writer-days exist and are due, parsing a transcript into numbered blocks, the validator, and rendering with real wikilinks.
 // The model cites blocks by number; code turns numbers into `[[transcript#^block-id]]`, so a citation can never be invented.
+import { claim, isClaimed } from "./claim.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,7 +29,8 @@ export const listVariants = () => fs.readdirSync(VARIANTS_DIR).filter((f) => f.e
  * Transcript days for the writers THIS host owns, and nothing else. Layout: <transcripts>/YYYY/MM/DD/<writer>/<conversation>.md.
  * A writer folder that is not in `writers` belongs to another host (it arrived by sync) and is never read, so two hosts can never
  * digest the same thing and a partition can heal without conflicts. A day is read from the live folder and the archive together.
- * Returns { days: [{date, writer, files, live}], foreign: [writer...] }; `live` are the files not yet sealed.
+ * Returns { days: [{date, writer, files, live}], foreign: [writer...], unclaimed: [{date, writer}] }; `live` are the files not yet sealed.
+ * A day is this machine's only if its live or archive folder holds the marker (claim.mjs); others are reported as unclaimed and left alone.
  */
 export function writerDays(root, writers, { map = currentMap(), prefix = "" } = {}) {
   // `prefix` (this host's and tenant's writer-id prefix, e.g. hive-maple) adds every writer folder named <prefix>-<agent>: an agent made after the
@@ -47,13 +49,33 @@ export function writerDays(root, writers, { map = currentMap(), prefix = "" } = 
         const dir = path.join(base, y.name, m.name, d.name, w.name);
         const files = ls(dir).filter((f) => f.isFile() && f.name.endsWith(".md") && !f.name.startsWith(".")).map((f) => `${map[role]}/${y.name}/${m.name}/${d.name}/${w.name}/${f.name}`);
         if (!files.length) continue;
-        const key = `${date} ${w.name}`, day = byDay.get(key) ?? byDay.set(key, { date, writer: w.name, files: [], live: [] }).get(key);
+        const key = `${date} ${w.name}`, day = byDay.get(key) ?? byDay.set(key, { date, writer: w.name, files: [], live: [], claimed: false }).get(key);
+        day.claimed ||= isClaimed(dir);
         day.files.push(...files); if (role === "live") day.live.push(...files);
       }
     }
   }
-  for (const d of byDay.values()) { d.files.sort(); d.live.sort(); }
-  return { days: [...byDay.values()].sort((a, b) => (a.date + a.writer < b.date + b.writer ? -1 : 1)), foreign: [...foreign].sort() };
+  const days = [], unclaimed = [];
+  for (const { claimed, ...d } of [...byDay.values()].sort((a, b) => (a.date + a.writer < b.date + b.writer ? -1 : 1))) {
+    d.files.sort(); d.live.sort();
+    if (claimed) days.push(d); else unclaimed.push({ date: d.date, writer: d.writer });
+  }
+  return { days, unclaimed, foreign: [...foreign].sort() };
+}
+
+/** The writers with a transcript day claimed by this machine: the levels above the daily are built only for these. */
+export const ownedWriters = (root, writers, prefix = "", map = currentMap()) => [...new Set(writerDays(root, writers, { map, prefix }).days.map((d) => d.writer))];
+
+/** Claim every transcript folder of these writers that exists here now (folders from before the marker, or a handover). */
+export function claimAll(root, writers, { map = currentMap(), prefix = "" } = {}) {
+  const seen = writerDays(root, writers, { map, prefix }), folders = [];
+  for (const { date, writer } of [...seen.days, ...seen.unclaimed]) {
+    for (const role of ["live", "transcripts"]) {
+      const rel = `${map[role]}/${date.replaceAll("-", "/")}/${writer}`;
+      if (fs.existsSync(path.join(root, rel)) && claim(path.join(root, rel))) folders.push(rel);
+    }
+  }
+  return { claimed: folders.length, folders };
 }
 
 // ---- sealing: move a finished day from live to the archive, before it is digested, so every citation names the file where it stays ----
@@ -105,6 +127,7 @@ export function sealDay(root, day, map = currentMap()) {
       const text = fs.readFileSync(aside, "utf8"), before = fs.existsSync(dest) ? fs.readFileSync(dest, "utf8") : null;
       moved.push({ live, archive, aside, text, before });
       mergeTranscript(dest, text);
+      claim(path.dirname(dest));
       files.add(archive);
     }
   } catch (e) { undo(); throw e; }
@@ -408,7 +431,7 @@ export async function runNightly({ root, writers, prefix = "", ledger, today, va
   recoverSealing(root, map);
   const nowMs = now.getTime(), breaker = breakerFile ? loadBreaker(breakerFile) : {}, skipModels = new Set(Object.entries(breaker).filter(([, v]) => Date.parse(v.until) > nowMs).map(([k]) => k));
   const wasOpen = new Set(skipModels); let dirty = false;
-  const { days, foreign } = writerDays(root, writers, { map, prefix }), out = { written: 0, appended: 0, unchanged: 0, changed: 0, failed: 0, foreign: foreign.length, failures: [] };
+  const { days, foreign, unclaimed } = writerDays(root, writers, { map, prefix }), out = { written: 0, appended: 0, unchanged: 0, changed: 0, failed: 0, foreign: foreign.length, unclaimed: unclaimed.length, failures: [] };
   for (const day of dueDays(root, date ? days.filter((d) => d.date === date) : days, ledger, { today })) {
     const sealed = sealDay(root, day, map);
     let r;

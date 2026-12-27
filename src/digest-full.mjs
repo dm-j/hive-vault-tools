@@ -1,7 +1,7 @@
 // Backfill every level in order: one day at a time, oldest first. After each day's daily digest, the weekly, monthly, quarterly and yearly
 // passes run as if it were the following morning, so each writes only periods that are by then complete. Stops at the first failure, so a
 // higher level is never built over a gap; running it again carries on (the digest files and the ledger are the state).
-import { writerDays, runNightly, recoverSealing } from "./digest.mjs";
+import { writerDays, ownedWriters, runNightly, recoverSealing } from "./digest.mjs";
 import { runWeekly } from "./weekly.mjs";
 import { runMonthly } from "./monthly.mjs";
 import { quarterly } from "./quarterly.mjs";
@@ -13,8 +13,9 @@ const LEVELS = [["week", runWeekly], ["month", runMonthly], ["quarter", quarterl
 
 export async function runFull({ root, writers, prefix = "", ledger, today, model, routerUrl, map = currentMap(), open, failLog, backoffMs, sleep, onDay = () => {} }) {
   recoverSealing(root, map);
-  const dates = [...new Set(writerDays(root, writers, { map, prefix }).days.map((d) => d.date))].filter((d) => d < today).sort();
-  const out = { days: dates.length, day: { written: 0, appended: 0, unchanged: 0, changed: 0, failed: 0 }, stoppedAt: null, failures: [] };
+  const seen = writerDays(root, writers, { map, prefix });
+  const dates = [...new Set(seen.days.map((d) => d.date))].filter((d) => d < today).sort();
+  const out = { unclaimed: seen.unclaimed.length, days: dates.length, day: { written: 0, appended: 0, unchanged: 0, changed: 0, failed: 0 }, stoppedAt: null, failures: [] };
   for (const [level] of LEVELS) out[level] = { written: 0, appended: 0, unchanged: 0, failed: 0 };
   const common = { root, writers, prefix, model, routerUrl, map, ...(open ? { open } : {}), failLog, backoffMs, sleep };
   const take = (level, r) => {
@@ -23,7 +24,7 @@ export async function runFull({ root, writers, prefix = "", ledger, today, model
     return r.failed === 0;
   };
   const rollups = async (asOf) => {
-    for (const [level, run] of LEVELS) if (!take(level, await run({ ...common, today: asOf, all: true }))) return false;
+    for (const [level, run] of LEVELS) if (!take(level, await run({ ...common, writers: ownedWriters(root, writers, prefix, map), prefix: "", today: asOf, all: true }))) return false;
     return true;
   };
   for (const [i, date] of dates.entries()) {
