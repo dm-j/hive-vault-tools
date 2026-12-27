@@ -18,7 +18,7 @@ docker run -d --name search --network search_net --network-alias qmd \
   [-e EMBED_REMOTE_URL=... -e EMBED_REMOTE_SOCKET=... -v ~/embed-tunnel:/tunnel]  # optional off-box embeddings
   -w /app --entrypoint node vault-tools:1 /app/src/search/service.mjs
 # a seeker joins both networks: router_down (model) and search_net (search)
-docker create --name seeker --network router_down -i ... -e QMD_URL=http://qmd:8181 -e QMD_COLLECTIONS=vault vault-tools:1 brief
+docker create --name seeker --network router_down -i ... -e QMD_URL=http://qmd:8181 -e QMD_COLLECTIONS=vault,live vault-tools:1 brief
 docker network connect search_net seeker
 ```
 Only the embedding model (about 300 MB) is needed; qmd's query-expansion and re-ranking models are not used.

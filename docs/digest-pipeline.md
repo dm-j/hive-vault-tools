@@ -224,7 +224,8 @@ per-conversation transcripts; `src/hygiene.mjs` and `src/lint.mjs` (`vault-lint`
   `DIGEST-ON-THIS-MACHINE.txt`, in the live or the archive folder of that writer's day. The transcript writer adds it when it creates a folder; sealing adds it to
   the archive folder. Folders from before the marker are skipped (`unclaimed` in the results) until `node src/cli.mjs digest claim` is run, on one machine per
   writer. The weekly and higher passes run only for writers with a claimed day. Every machine must have `(?d)DIGEST-ON-THIS-MACHINE.txt` in the vault's
-  `.stignore`, which Syncthing does not sync; without it the marker spreads and two machines digest the same files.
+  `.stignore`, which Syncthing does not sync; without that line digests stop, no marker is made, and the fix is reported (exit 78, the manager log, a note under
+  `Registry/Questions`). Upgrade steps: `upgrading-live-transcripts.md`.
 * **Backfill all levels:** `node src/cli.mjs digest full` (same variables as `digest now`) takes every finished day with a transcript, oldest first. After each
   day's daily digest it runs the weekly, monthly, quarterly and yearly passes as of the following morning, so each writes only periods then complete. It stops at
   the first failure and carries on when run again. Stop the manager or timer first: one digester per writer.
