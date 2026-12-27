@@ -1,5 +1,6 @@
 // Transcript producer: deterministic, no LLM. Appends one message to the instance's own transcript file.
-//   <transcripts folder>/YYYY/MM/DD/<writer>/<conversation>.md   (the local day of the message; one writer per file; append only)
+//   <live folder>/YYYY/MM/DD/<writer>/<conversation>.md   (the local day of the message; one writer per file; append only)
+// The digest moves a finished day to the archive (the transcripts folder, same sub-path). Replays and block ids look at both.
 // Without a conversation (older callers) the file is <writer>.md directly under the day.
 // Each message is a Markdown quote block followed by a block id, so a digest can cite it: [[...#^id]].
 //   > **Lumen → DMJ - 2026-11-16T07:15:00-06:00** optional subject
@@ -9,7 +10,7 @@
 // The subject is a cue for search, never shown to the user. Times are local with their UTC offset.
 import fs from "node:fs";
 import path from "node:path";
-import { DEFAULT_MAP } from "./vault-map.mjs";
+import { currentMap, DEFAULT_MAP } from "./vault-map.mjs";
 
 export const MAX_BODY = 64 * 1024;
 const TS_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(Z|[+-]\d{2}:\d{2})$/;
@@ -41,6 +42,7 @@ export function blockId({ from, fromId, to, ts }) {
 }
 
 export const DEFAULT_TRANSCRIPTS_DIR = DEFAULT_MAP.transcripts;
+export const DEFAULT_LIVE_DIR = DEFAULT_MAP.live;
 /** A vault-relative directory name: no leading slash, no `..`, no empty or odd segments. */
 export function checkTranscriptsDir(dir) {
   if (typeof dir !== "string" || !/^[A-Za-z0-9][A-Za-z0-9 ._-]*(\/[A-Za-z0-9][A-Za-z0-9 ._-]*)*$/.test(dir) || dir.split("/").some((p) => p === "..")) {
@@ -48,7 +50,7 @@ export function checkTranscriptsDir(dir) {
   }
   return dir;
 }
-export function transcriptPath(instance, ts, dir = DEFAULT_TRANSCRIPTS_DIR, conversation) {
+export function transcriptPath(instance, ts, dir = DEFAULT_LIVE_DIR, conversation) {
   const t = parseTs(ts);   // the local calendar day, as written in the timestamp (no conversion)
   const day = `${checkTranscriptsDir(dir)}/${t.y}/${t.mo}/${t.d}`;
   if (conversation == null) return `${day}/${instance}.md`;
@@ -104,16 +106,19 @@ export function appendMessage(vaultRoot, msg, opts = {}) {
   if (!body.trim()) throw new Error("body is empty");
   if (Buffer.byteLength(body) > MAX_BODY) throw new Error(`body exceeds ${MAX_BODY} bytes`);
 
-  const rel = transcriptPath(instance, ts, opts.dir, conversation);
+  const map = currentMap();
+  const rel = transcriptPath(instance, ts, opts.dir ?? map.live, conversation);
+  const archiveRel = transcriptPath(instance, ts, opts.archiveDir ?? map.transcripts, conversation);
   const abs = path.join(vaultRoot, rel);
   const base = blockId({ from, fromId, to, ts });
   const fields = { from, fromId: fromId || undefined, to: to || undefined, toId: toId || undefined, ts, subject: subject || undefined, body };
   const existing = fs.existsSync(abs) ? fs.readFileSync(abs, "utf8") : null;
-  const taken = new Map(existing ? parseTranscript(existing).blocks.map((b) => [b.id, b]) : []);
+  const archive = path.join(vaultRoot, archiveRel), sealed = fs.existsSync(archive) ? fs.readFileSync(archive, "utf8") : "";
+  const taken = new Map([sealed, existing ?? ""].flatMap((text) => parseTranscript(text).blocks.map((b) => [b.id, { ...b, path: text === sealed ? archiveRel : rel }])));
   let id = base;
   for (let n = 2; taken.has(id); n++) {
     const b = taken.get(id);
-    if (b.from === from && (b.fromId ?? undefined) === fields.fromId && (b.to ?? undefined) === fields.to && (b.toId ?? undefined) === fields.toId && b.ts === ts && (b.subject ?? undefined) === fields.subject && b.body === body) return { status: "duplicate", id, path: rel };
+    if (b.from === from && (b.fromId ?? undefined) === fields.fromId && (b.to ?? undefined) === fields.to && (b.toId ?? undefined) === fields.toId && b.ts === ts && (b.subject ?? undefined) === fields.subject && b.body === body) return { status: "duplicate", id, path: b.path };
     id = `${base}-${n}`;
   }
   const block = renderBlock({ ...fields, id });

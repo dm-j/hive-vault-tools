@@ -35,6 +35,7 @@ export function listAll(root) {
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
       if (e.isSymbolicLink() || e.name.startsWith(".") || SKIP_DIR.has(e.name)) continue;
       const r = rel ? `${rel}/${e.name}` : e.name;
+      if (r === currentMap().threads) continue; // derived files: not notes
       if (e.isDirectory()) { dirs.push(r); walk(path.join(dir, e.name), r); } else if (e.isFile()) files.push(r);
     }
   };

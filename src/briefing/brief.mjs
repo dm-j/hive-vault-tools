@@ -24,7 +24,7 @@ export function seekerTools({ vault, searcher, context, format, state, maxToolCa
     pi.registerTool({
       name: "search_vault",
       label: "Search vault",
-      description: "Search the vault's notes (knowledge pages, digests, sidecars of original documents; raw transcripts are not searched). `query` is what you are looking for, in a sentence or a few words. `keywords` (optional) are exact names or terms worth matching literally, one word each: people, places, products, identifiers. Results show block ids (^id) at the end of lines where present, so you can cite them.",
+      description: "Search the vault's notes (knowledge pages, digests, sidecars of original documents, and transcripts of days not yet digested; archived transcripts are not searched). `query` is what you are looking for, in a sentence or a few words. `keywords` (optional) are exact names or terms worth matching literally, one word each: people, places, products, identifiers. Results show block ids (^id) at the end of lines where present, so you can cite them.",
       parameters: Type.Object({
         query: Type.String({ description: "what you are looking for, in plain words" }),
         keywords: Type.Optional(Type.Array(Type.String(), { description: "exact names/terms, one word each" })),
@@ -152,7 +152,7 @@ export async function runBriefing(request, opts = {}) {
   const state = { toolCalls: 0, submits: 0, accepted: null };
   const qmdUrl = opts.qmdUrl ?? process.env.QMD_URL;
   const searcher = opts.searcher ? opts.searcher : qmdUrl
-    ? new QmdSearch({ url: qmdUrl, vault, collections: (process.env.QMD_COLLECTIONS ?? "vault").split(",") })
+    ? new QmdSearch({ url: qmdUrl, vault, collections: (process.env.QMD_COLLECTIONS ?? "vault,live").split(",") })
     : { stats: { qmd: 0, fallback: 0 }, async search(q, o) { this.stats.fallback++; return vault.search(q, { ...o, exclude: [prefixOf(currentMap(), "transcripts")] }).map((x) => ({ ...x, via: "scan" })); } };
   const context = ask ? "" : `${Array.isArray(request.turns) ? request.turns.map((x) => x.text).join("\n") : request.turns ?? ""}\n${request.briefings ?? ""}`;
 

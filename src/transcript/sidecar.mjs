@@ -20,7 +20,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { appendMessage, checkTranscriptsDir, DEFAULT_TRANSCRIPTS_DIR, slug } from "../transcript.mjs";
+import { appendMessage, checkTranscriptsDir, DEFAULT_LIVE_DIR, DEFAULT_TRANSCRIPTS_DIR, slug } from "../transcript.mjs";
 
 const DIR_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const WRITER_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -170,7 +170,7 @@ export function syncSession({ sessionDir, group, cfg, cursor }) {
       let r;
       try {
         const { conv: _c, ...fields } = it.rec;
-        r = appendMessage(cfg.vaultRoot, { instance: group.writer, conversation: conv.name, ...fields, ts: localIso(it.rec.ts, cfg.timezone) }, { dir: cfg.transcriptsDir });
+        r = appendMessage(cfg.vaultRoot, { instance: group.writer, conversation: conv.name, ...fields, ts: localIso(it.rec.ts, cfg.timezone) }, { dir: cfg.liveDir, archiveDir: cfg.transcriptsDir });
       } catch (e) {
         if (e && typeof e.code === "string") throw e;           // EACCES, ENOSPC, EROFS: stop, retry the whole batch later
         result.skipped++;                                        // the record itself is not acceptable: do not retry it forever
@@ -228,7 +228,8 @@ export function validateConfig(raw) {
     seen.add(g.writer);
   }
   if (cfg.idPrefix != null && !/^[a-z0-9][a-z0-9-]{0,40}$/.test(cfg.idPrefix)) throw new Error("config.idPrefix must be lowercase letters, digits and hyphens (server and deployment user)");
-  cfg.transcriptsDir = checkTranscriptsDir(cfg.transcriptsDir ?? DEFAULT_TRANSCRIPTS_DIR);
+  cfg.transcriptsDir = checkTranscriptsDir(cfg.transcriptsDir ?? DEFAULT_TRANSCRIPTS_DIR);   // the archive of digested days
+  cfg.liveDir = checkTranscriptsDir(cfg.liveDir ?? DEFAULT_LIVE_DIR);                        // where records are written
   if (cfg.recordChannels != null && (!Array.isArray(cfg.recordChannels) || cfg.recordChannels.some((c) => typeof c !== "string" || !c))) throw new Error("config.recordChannels must be a list of channel type names");
   const convs = cfg.conversations ?? [];
   if (!Array.isArray(convs)) throw new Error("config.conversations must be a list");

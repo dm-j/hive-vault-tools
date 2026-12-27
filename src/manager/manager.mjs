@@ -18,7 +18,7 @@ const iso = (d) => d.toISOString().replace(/\.\d+Z$/, "Z");
 
 export function initVault(vaultRoot, gitDir) {
   const map = currentMap();
-  for (const d of [map.inbox, map.transcripts, map.daily, map.originals, map.entities, `${map.knowledge}/Topics`, `${map.knowledge}/Projects`, `${map.registry}/Questions`]) fs.mkdirSync(path.join(vaultRoot, d), { recursive: true });
+  for (const d of [map.inbox, map.live, map.transcripts, map.daily, map.originals, map.entities, `${map.knowledge}/Topics`, `${map.knowledge}/Projects`, `${map.registry}/Questions`]) fs.mkdirSync(path.join(vaultRoot, d), { recursive: true });
   const put = (rel, text) => { const a = path.join(vaultRoot, rel); if (!fs.existsSync(a)) writeAtomic(a, text); };
   put("Knowledge/SCHEMA.md", fs.readFileSync(path.join(here, "../../templates/SCHEMA.md"), "utf8"));
   put("Knowledge/log.md", "# Log\n\nAppend-only record of ingests and changes (maintained by code).\n\n");

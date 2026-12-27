@@ -6,12 +6,14 @@ import fs from "node:fs";
 /** The v0 layout. */
 export const DEFAULT_MAP = Object.freeze({
   inbox: "00-Inbox",
-  transcripts: "Journal/Transcripts",
+  live: "Journal/Live",                 // today's transcripts, searchable until the digest seals them
+  transcripts: "Journal/Transcripts",   // the archive of digested days: not indexed, not cited
   daily: "Journal/Digests/Daily",
   weekly: "Journal/Digests/Weekly",
   monthly: "Journal/Digests/Monthly",
   quarterly: "Journal/Digests/Quarterly",
   yearly: "Journal/Digests/Yearly",
+  threads: "Journal/Threads",           // per-conversation settings and running summaries: nothing here reads, searches or cites them
   originals: "Originals",
   knowledge: "Knowledge",
   entities: "Knowledge/Entities",
@@ -21,7 +23,7 @@ export const DEFAULT_MAP = Object.freeze({
 
 export const ROLES = Object.freeze(Object.keys(DEFAULT_MAP));
 // These hold evidence or state with their own ownership rules: no other role may sit inside them or contain them.
-const ISOLATED = new Set(["inbox", "transcripts", "originals", "registry"]);
+const ISOLATED = new Set(["inbox", "live", "transcripts", "threads", "originals", "registry"]);
 const SEGMENT_RE = /^[A-Za-z0-9_][A-Za-z0-9 ._-]{0,119}$/;
 
 /** A vault-relative folder: plain segments, no leading or trailing slash, no `..`, no dot-names, no trailing dot or space. */
@@ -85,5 +87,5 @@ export const globOf = (map, role) => `${map[role]}/**`;
 export const prefixOf = (map, role) => `${map[role]}/`;
 
 /** Roles whose content is a record of what happened (a citation target), not synthesis. */
-export const EVIDENCE_ROLES = Object.freeze(["originals", "transcripts", "daily", "weekly", "monthly", "quarterly", "yearly"]);
+export const EVIDENCE_ROLES = Object.freeze(["originals", "live", "transcripts", "daily", "weekly", "monthly", "quarterly", "yearly"]);
 export const isEvidencePath = (map, rel) => EVIDENCE_ROLES.some((r) => inRole(map, r, rel));

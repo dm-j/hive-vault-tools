@@ -13,7 +13,7 @@ import { DEFAULT_MAP, currentMap, globOf, prefixOf } from "../vault-map.mjs";
 const log = (o) => console.log(JSON.stringify({ t: new Date().toISOString(), svc: "search", ...o }));
 
 // Transcripts, the inbox and the archive are not indexed; where they live comes from the roles map.
-export const ignoreFor = (map) => [globOf(map, "transcripts"), globOf(map, "inbox"), ".obsidian/**", globOf(map, "archive"), "**/original.*", "**/*.sync-conflict-*"];
+export const ignoreFor = (map) => [globOf(map, "live"), globOf(map, "transcripts"), globOf(map, "threads"), globOf(map, "inbox"), ".obsidian/**", globOf(map, "archive"), "**/original.*", "**/*.sync-conflict-*"];
 export const DEFAULT_IGNORE = ignoreFor(DEFAULT_MAP);
 
 /**
@@ -42,7 +42,7 @@ export function syncStableTranscripts({ vaultRoot, mirror, rel = prefixOf(curren
 }
 
 // qmd's index.yml: one collection covering the whole vault, with the noise ignored.
-export function renderQmdConfig({ vaultRoot, spaceId, gatewayPort, ignore = ignoreFor(currentMap()), collection = "vault", transcriptMirror }) {
+export function renderQmdConfig({ vaultRoot, spaceId, gatewayPort, ignore = ignoreFor(currentMap()), collection = "vault", transcriptMirror, liveMirror }) {
   return [
     "models:",
     `  embed: "http://127.0.0.1:${gatewayPort}/v1#${spaceId}"`,
@@ -52,6 +52,7 @@ export function renderQmdConfig({ vaultRoot, spaceId, gatewayPort, ignore = igno
     '    pattern: "**/*.md"',
     "    ignore:",
     ...ignore.map((g) => `      - "${g}"`),
+    ...(liveMirror ? ["  live:", `    path: ${liveMirror}`, '    pattern: "**/*.md"'] : []),
     ...(transcriptMirror ? ["  transcripts:", `    path: ${transcriptMirror}`, '    pattern: "**/*.md"'] : []),
     "",
   ].join("\n");
@@ -83,7 +84,10 @@ export async function main(env = process.env) {
   fs.mkdirSync(cfgDir, { recursive: true });
   // QMD_TRANSCRIPTS=1 (off by default): index transcripts after they have been quiet for QMD_TRANSCRIPT_QUIET_S (default 300) seconds.
   const withTranscripts = env.QMD_TRANSCRIPTS === "1", quietMs = Number(env.QMD_TRANSCRIPT_QUIET_S ?? 300) * 1000, mirror = path.join(env.QMD_TRANSCRIPT_MIRROR ?? "/cache/stable-transcripts");
-  const cfg = renderQmdConfig({ transcriptMirror: withTranscripts ? mirror : undefined, vaultRoot, spaceId, gatewayPort, ignore: env.QMD_IGNORE ? env.QMD_IGNORE.split(",") : ignoreFor(currentMap()) });
+  // Live (not yet digested) transcripts are always indexed, from their own mirror, after a quiet spell.
+  const liveMirror = env.QMD_LIVE_MIRROR ?? "/cache/live-transcripts", liveQuietMs = Number(env.QMD_LIVE_QUIET_S ?? 300) * 1000;
+  fs.mkdirSync(liveMirror, { recursive: true });
+  const cfg = renderQmdConfig({ liveMirror, transcriptMirror: withTranscripts ? mirror : undefined, vaultRoot, spaceId, gatewayPort, ignore: env.QMD_IGNORE ? env.QMD_IGNORE.split(",") : ignoreFor(currentMap()) });
   const cfgPath = path.join(cfgDir, `${index}.yml`);
   if (!fs.existsSync(cfgPath) || fs.readFileSync(cfgPath, "utf8") !== cfg) fs.writeFileSync(cfgPath, cfg);
 
@@ -97,6 +101,7 @@ export async function main(env = process.env) {
 
   // update + embed loop: cheap when nothing changed (qmd hashes content), serialized with itself
   const cycle = async () => {
+    try { const t = syncStableTranscripts({ vaultRoot, mirror: liveMirror, rel: prefixOf(currentMap(), "live"), quietMs: liveQuietMs }); if (t.copied || t.removed) log({ live: t }); } catch (err) { log({ liveSyncError: String(err.message).slice(0, 120) }); }
     if (withTranscripts) { try { const t = syncStableTranscripts({ vaultRoot, mirror, quietMs }); if (t.copied || t.removed) log({ transcripts: t }); } catch (err) { log({ transcriptSyncError: String(err.message).slice(0, 120) }); } }
     const u = await run(["--index", index, "update"], qenv);
     const changed = /Indexed: (\d+) new, (\d+) updated, \d+ unchanged, (\d+) removed/.exec(u.out);

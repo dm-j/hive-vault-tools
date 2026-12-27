@@ -75,7 +75,7 @@ export function reconcileQuestions(vaultRoot, conflicts, now = new Date()) {
 // ---- Reconciliation: only when confident (see docs/manager-and-seeker.md). Every action is committed before and after.
 export const RECONCILE_MODES = ["off", "identical", "full"];
 // ownership matters: identical copies only
-const protectedPrefixes = (map = currentMap()) => ["originals", "transcripts", "knowledge", "registry"].map((r) => prefixOf(map, r));
+const protectedPrefixes = (map = currentMap()) => ["originals", "live", "transcripts", "knowledge", "registry"].map((r) => prefixOf(map, r));
 const MAX_BYTES = 200 * 1024;
 const norm = (t) => t.replace(/\r\n/g, "\n").split("\n").map((l) => l.replace(/[ \t]+$/, "")).join("\n").replace(/\n+$/, "") + "\n";
 const fmBlock = (t) => (/^---\r?\n[\s\S]*?\r?\n---\r?\n/.exec(t) ?? [""])[0];

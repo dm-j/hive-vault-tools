@@ -67,7 +67,7 @@ Every service asks the map where a role lives; nothing hardcodes `Journal/Transc
 ## 3. The nightly ladder
 
 ```
-transcripts (local day, sealed after midnight + grace)
+transcripts (local day, sealed after midnight + grace: moved from the live folder to the archive, then digested; a failed digest moves them back)
    -> daily digest, per writer                      (producer job, write-once)
    -> a section per day in the open weekly digest   (manager, write-once sections)
    -> on week completion: the week's digest becomes a section of its month   (manager)

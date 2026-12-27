@@ -39,10 +39,18 @@ uses qmd's *default* index (`index.sqlite`, an empty config with no collections 
 proves nothing. Always say which index you mean: `docker exec search qmd --index vault status` (documents, vectors embedded, pending).
 
 ## Ignored by default
-the transcripts, inbox and archive folders from the roles map (defaults `Journal/Transcripts/**`, `00-Inbox/**`, `Knowledge/_Archive/**`), `.obsidian/**`, `**/original.*` (override with
+the transcripts (the sealed archive), live, inbox and archive folders from the roles map (defaults `Journal/Transcripts/**`, `Journal/Live/**`, `00-Inbox/**`, `Knowledge/_Archive/**`), `.obsidian/**`, `**/original.*` (override with
 `QMD_IGNORE`, comma-separated).
 
-## Transcripts on a debounce (opt-in, `QMD_TRANSCRIPTS=1`)
+## Conversation thread files
+
+The `threads` folder (default `Journal/Threads`) holds per-conversation settings and running summaries written by a harness. They are derived, not evidence: they are not indexed, the vault reader does not see them (so they cannot be searched, read by a briefer or cited), and link tools and lint skip them.
+
+## Live transcripts (always on)
+
+Messages are written to the `live` folder (default `Journal/Live`). Each update cycle mirrors the live files that have not changed for `QMD_LIVE_QUIET_S` seconds (default 300) into `/cache/live-transcripts` and indexes them as the qmd collection `live`; the seeker/API default is `QMD_COLLECTIONS=vault,live`. Briefers may cite live blocks. When a day is digested its files are moved to the `transcripts` folder first, so the digest cites the archive, and they leave the index.
+
+## The transcript archive on a debounce (opt-in, `QMD_TRANSCRIPTS=1`)
 
 Off by default. When on, each update cycle first mirrors every transcript file that has **not changed for `QMD_TRANSCRIPT_QUIET_S` seconds (default 300)** into `/cache/stable-transcripts` (same vault-relative path, mtime kept, copied through a `.part` file), and qmd gets a second collection, `transcripts`, over that mirror. A file that is still being written is never indexed half-way; a file that keeps growing is re-indexed once per quiet spell; a deleted source disappears from the mirror and the index. The vault stays read-only and the mirror is rebuildable. To search it, give the seeker/API `QMD_COLLECTIONS=vault,transcripts` (the transcripts folder is then no longer excluded from results).
 

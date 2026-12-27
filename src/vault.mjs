@@ -5,6 +5,7 @@ import path from "node:path";
 import { normalizeWikiPath } from "./wikipath.mjs";
 import { findBlock, findSection, findRange } from "./elements.mjs";
 import { findBacklinks } from "./backlinks.mjs";
+import { currentMap } from "./vault-map.mjs";
 
 const SKIP_DIRS = new Set([".git", ".obsidian", ".stfolder", ".stversions", ".syncthing", "node_modules"]);
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
@@ -68,7 +69,7 @@ export class Vault {
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
       if (e.isSymbolicLink()) continue;
       const p = path.join(dir, e.name);
-      if (e.isDirectory()) { if (!SKIP_DIRS.has(e.name)) yield* this.walk(p); }
+      if (e.isDirectory()) { if (!SKIP_DIRS.has(e.name) && this.rel(p) !== currentMap().threads) yield* this.walk(p); }
       else if (e.isFile() && e.name.endsWith(".md") && !/\.sync-conflict-\d{8}-\d{6}-[A-Z0-9]{7}/.test(e.name)) {   // conflict copies are not notes
         if (fs.statSync(p).size <= MAX_FILE_BYTES) yield p;
       }

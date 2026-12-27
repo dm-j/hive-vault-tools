@@ -65,7 +65,7 @@ test("a conversation becomes a transcript: human without recipient, agent with o
   const t = syncAll(w.cfg, state);
   assert.equal(t.appended, 3);
   assert.equal(t.errors, 0);
-  const text = read(w.cfg, "Journal/Transcripts/2026/11/18/lumen/cli-local.md");
+  const text = read(w.cfg, "Journal/Live/2026/11/18/lumen/cli-local.md");
   const { blocks, problems } = parseTranscript(text);
   assert.deepEqual(problems, []);
   assert.deepEqual(blocks.map((b) => [b.from, b.to, b.ts]), [
@@ -89,7 +89,7 @@ test("running again records nothing twice, with or without the saved cursor", ()
   const fresh = syncAll(w.cfg, { version: 1, sessions: {} });                // state lost: the producer's own idempotency
   assert.equal(fresh.appended, 0);
   assert.equal(fresh.duplicate, 2);
-  assert.equal(parseTranscript(read(w.cfg, "Journal/Transcripts/2026/11/18/lumen/cli-local.md")).blocks.length, 2);
+  assert.equal(parseTranscript(read(w.cfg, "Journal/Live/2026/11/18/lumen/cli-local.md")).blocks.length, 2);
 });
 
 test("new rows are picked up on the next pass; the state survives a restart", () => {
@@ -118,7 +118,7 @@ test("not conversation: system rows, task prompts, cross-session echoes, empty t
   s.close();
   const t = syncAll(w.cfg, loadState(path.join(w.cfg.stateDir, "state.json")));
   assert.equal(t.appended, 1);
-  const text = read(w.cfg, "Journal/Transcripts/2026/11/18/lumen/cli-local.md");
+  const text = read(w.cfg, "Journal/Live/2026/11/18/lumen/cli-local.md");
   assert.ok(!text.includes("BRIEFING") && !text.includes("SECRET TURNS") && !text.includes("daily reminder") && !text.includes("copy from elsewhere"));
 });
 
@@ -130,7 +130,7 @@ test("agent-to-agent traffic carries both names", () => {
   s.inbound(4, "2026-11-19T04:00:09Z", { text: "done, 9am", sender: "Routine" }, { channel_type: "agent", platform_id: "ag-routine" });
   s.close();
   syncAll(w.cfg, loadState(path.join(w.cfg.stateDir, "state.json")));
-  const { blocks } = parseTranscript(read(w.cfg, "Journal/Transcripts/2026/11/18/lumen/agent-routine.md"));
+  const { blocks } = parseTranscript(read(w.cfg, "Journal/Live/2026/11/18/lumen/agent-routine.md"));
   assert.deepEqual(blocks.map((b) => [b.from, b.to]), [["Lumen", "Routine"], ["Routine", "Lumen"]]);
 });
 
@@ -144,7 +144,7 @@ test("a record the producer refuses is skipped and does not wedge the cursor; se
   b.close();
   const t = syncAll(w.cfg, loadState(path.join(w.cfg.stateDir, "state.json")));
   assert.equal(t.sessions, 2);
-  assert.equal(parseTranscript(read(w.cfg, "Journal/Transcripts/2026/11/18/lumen/cli-local.md")).blocks.length, 2);
+  assert.equal(parseTranscript(read(w.cfg, "Journal/Live/2026/11/18/lumen/cli-local.md")).blocks.length, 2);
   const c = w.session("ag-lumen", "sess-c");
   c.inbound(2, "garbage-ts", { text: "bad time", sender: "cli" });
   c.close();
@@ -166,7 +166,7 @@ test("only configured groups, only plain directory names, never through a symlin
   fs.mkdirSync(path.join(w.cfg.sessionsDir, "ag-lumen", "..bad"), { recursive: true });
   const t = syncAll(w.cfg, loadState(path.join(w.cfg.stateDir, "state.json")));
   assert.equal(t.appended, 1);
-  assert.ok(!read(w.cfg, "Journal/Transcripts/2026/11/18/lumen/cli-local.md").includes("not mine"));
+  assert.ok(!read(w.cfg, "Journal/Live/2026/11/18/lumen/cli-local.md").includes("not mine"));
 });
 
 test("a missing or half-written database is left for the next pass", () => {
@@ -203,12 +203,12 @@ test("the transcripts directory and writer are configurable; a changed target re
   let state = loadState(sf, targetOf(w.cfg));
   assert.equal(syncAll(w.cfg, state).appended, 2);
   saveState(sf, state);
-  assert.ok(fs.existsSync(path.join(w.cfg.vaultRoot, "Journal/Transcripts/2026/11/18/lumen/cli-local.md")));       // default location
-  const moved = validateConfig({ ...w.cfg, transcriptsDir: "20-Daily/Transcripts", groups: [{ id: "ag-lumen", writer: "hive-nanotest-lumen", agentName: "Lumen" }] });
+  assert.ok(fs.existsSync(path.join(w.cfg.vaultRoot, "Journal/Live/2026/11/18/lumen/cli-local.md")));       // default location
+  const moved = validateConfig({ ...w.cfg, transcriptsDir: "20-Daily/Transcripts", liveDir: "20-Daily/Live", groups: [{ id: "ag-lumen", writer: "hive-nanotest-lumen", agentName: "Lumen" }] });
   state = loadState(sf, targetOf(moved));
   assert.deepEqual(state.sessions, {});                                                                     // cursors belonged to the old target
   assert.equal(syncAll(moved, state).appended, 2);
-  const text = read(moved, "20-Daily/Transcripts/2026/11/18/hive-nanotest-lumen/cli-local.md");
+  const text = read(moved, "20-Daily/Live/2026/11/18/hive-nanotest-lumen/cli-local.md");
   assert.match(text, /instance: hive-nanotest-lumen/);
   assert.equal(parseTranscript(text).blocks.length, 2);
 });
@@ -232,8 +232,8 @@ test("full agent ids: the agent's own messages, and agent-to-agent traffic with 
   s.inbound(6, "2026-11-19T07:18:10Z", { text: "done", sender: "Routine" }, { channel_type: "agent", platform_id: "ag-routine" });
   s.close();
   assert.equal(syncAll(cfg, loadState(path.join(cfg.stateDir, "state.json"), targetOf(cfg))).appended, 4);
-  const text = read(cfg, "Journal/Transcripts/2026/11/19/hive-nanotest-lumen/cli-local.md");
-  const agentText = read(cfg, "Journal/Transcripts/2026/11/19/hive-nanotest-lumen/agent-routine.md");
+  const text = read(cfg, "Journal/Live/2026/11/19/hive-nanotest-lumen/cli-local.md");
+  const agentText = read(cfg, "Journal/Live/2026/11/19/hive-nanotest-lumen/agent-routine.md");
   assert.match(text, /> \*\*DMJ - 2026-11-19T01:17:25-06:00\*\*/);                                       // a human: name only
   assert.match(text, /> \*\*Lumen \(hive-nanotest-lumen\) → DMJ - 2026-11-19T01:17:30-06:00\*\*/);
   assert.match(text, /\^hive-nanotest-lumen-dmj-20261119t011730-0600\n/);
@@ -257,14 +257,14 @@ test("conversations: recorded only when declared (or CLI and agent traffic); the
   const t = syncAll(cfg, state);
   assert.equal(t.appended, 2);
   assert.equal(t.unrecorded, 3);
-  const text = read(cfg, "Journal/Transcripts/2026/11/18/lumen/telegram-dm-david.md");
+  const text = read(cfg, "Journal/Live/2026/11/18/lumen/telegram-dm-david.md");
   assert.ok(text.includes("from my DM") && text.includes("reply in the DM") && text.includes("conversation: telegram-dm-david"));
-  assert.ok(!fs.existsSync(path.join(cfg.vaultRoot, "Journal/Transcripts/2026/11/18/lumen/discord-general.md")));
+  assert.ok(!fs.existsSync(path.join(cfg.vaultRoot, "Journal/Live/2026/11/18/lumen/discord-general.md")));
   assert.deepEqual(state.sessions["ag-lumen/sess-1"], { in: 6, out: 8 });
   // declaring the group later does not reach back to what was skipped
   const later = validateConfig({ ...cfg, conversations: [...cfg.conversations, { channel: "telegram", platformId: "tg:-222", name: "telegram-group", record: true }] });
   assert.equal(syncAll(later, state).appended, 0);
-  assert.ok(!fs.existsSync(path.join(cfg.vaultRoot, "Journal/Transcripts/2026/11/18/lumen/telegram-group.md")));
+  assert.ok(!fs.existsSync(path.join(cfg.vaultRoot, "Journal/Live/2026/11/18/lumen/telegram-group.md")));
   assert.equal(targetOf(cfg), targetOf(later));      // declaring conversations must not restart the cursors
 });
 
@@ -299,7 +299,7 @@ test("subjects: a label on a message is kept on its header, cleaned to one short
   s.outbound(5, "2026-11-19T04:00:07Z", { text: "no subject here", subject: "   " });
   s.close();
   syncAll(w.cfg, loadState(path.join(w.cfg.stateDir, "state.json")));
-  const text = read(w.cfg, "Journal/Transcripts/2026/11/18/lumen/cli-local.md");
+  const text = read(w.cfg, "Journal/Live/2026/11/18/lumen/cli-local.md");
   assert.match(text, /> \*\*Lumen \(lumen\) → DMJ - 2026-11-18T22:00:05-06:00\*\* Dentist appointment\n/);
   const { blocks } = parseTranscript(text);
   assert.equal(blocks[0].subject, undefined);                       // the human's message has none

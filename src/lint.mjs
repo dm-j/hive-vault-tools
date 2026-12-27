@@ -9,9 +9,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { census, checkName, findNameProblems, normalizeText } from "./hygiene.mjs";
-import { loadMap, inRole } from "./vault-map.mjs";
+import { loadMap, currentMap, inRole } from "./vault-map.mjs";
 
-const EVIDENCE = ["transcripts", "originals", "inbox", "daily", "weekly", "monthly", "quarterly", "yearly"];
+const EVIDENCE = ["live", "transcripts", "originals", "inbox", "daily", "weekly", "monthly", "quarterly", "yearly"];
 const SKIP_DIRS = new Set([".git", ".obsidian", ".trash", "node_modules", ".stfolder", ".stversions"]);
 const isTypographic = (p) => p.startsWith("contains typographic");
 
@@ -25,6 +25,7 @@ export function walk(root) {
     for (const e of ents) {
       if (SKIP_DIRS.has(e.name) || e.isSymbolicLink()) continue;
       const r = rel ? `${rel}/${e.name}` : e.name;
+      if (r === currentMap().threads) continue; // derived files: not notes
       if (e.isDirectory()) rec(r);
       else if (e.isFile() && /\.md$/i.test(e.name)) files.push(r);
     }
@@ -34,7 +35,7 @@ export function walk(root) {
 
 export function lintText(root, { write = false, map } = {}) {
   const m = map ?? loadMap(process.env.VAULT_MAP);
-  const evidence = (rel) => ["transcripts", "originals", "inbox"].some((r) => inRole(m, r, rel));
+  const evidence = (rel) => ["live", "transcripts", "originals", "inbox"].some((r) => inRole(m, r, rel));
   const total = {}, perFile = [];
   let changed = 0, flagged = 0, skipped = 0;
   for (const rel of walk(root).files) {

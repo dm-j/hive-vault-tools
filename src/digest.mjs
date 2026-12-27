@@ -8,6 +8,7 @@ import crypto from "node:crypto";
 import { Type } from "typebox";
 import { openSession as realOpen } from "./pi.mjs";
 import { currentMap } from "./vault-map.mjs";
+import { parseTranscript, renderBlock } from "./transcript.mjs";
 import { renderFrontmatter } from "./manager/fm.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -26,26 +27,76 @@ export const listVariants = () => fs.readdirSync(VARIANTS_DIR).filter((f) => f.e
 /**
  * Transcript days for the writers THIS host owns, and nothing else. Layout: <transcripts>/YYYY/MM/DD/<writer>/<conversation>.md.
  * A writer folder that is not in `writers` belongs to another host (it arrived by sync) and is never read, so two hosts can never
- * digest the same thing and a partition can heal without conflicts. Returns { days: [{date, writer, files}], foreign: [writer...] }.
+ * digest the same thing and a partition can heal without conflicts. A day is read from the live folder and the archive together.
+ * Returns { days: [{date, writer, files, live}], foreign: [writer...] }; `live` are the files not yet sealed.
  */
 export function writerDays(root, writers, { map = currentMap(), prefix = "" } = {}) {
   // `prefix` (this host's and tenant's writer-id prefix, e.g. hive-maple) adds every writer folder named <prefix>-<agent>: an agent made after the
   // host was declared is still this host's own, and another host's folders have a different prefix, so they stay foreign.
-  const base = path.join(root, map.transcripts), own = new Set(writers), days = [], foreign = new Set();
+  const own = new Set(writers), byDay = new Map(), foreign = new Set();
   const mine = (n) => own.has(n) || (prefix !== "" && n.startsWith(prefix + "-") && n.length > prefix.length + 1 && WRITER_RE.test(n));
   const ls = (d) => { try { return fs.readdirSync(d, { withFileTypes: true }); } catch { return []; } };
-  for (const y of ls(base)) for (const m of ls(path.join(base, y.name))) for (const d of ls(path.join(base, y.name, m.name))) {
-    if (!d.isDirectory()) continue;
-    const date = `${y.name}-${m.name}-${d.name}`; if (!DAY.test(date)) continue;
-    for (const w of ls(path.join(base, y.name, m.name, d.name))) {
-      if (!w.isDirectory()) continue;
-      if (!mine(w.name)) { foreign.add(w.name); continue; }
-      const dir = path.join(base, y.name, m.name, d.name, w.name);
-      const files = ls(dir).filter((f) => f.isFile() && f.name.endsWith(".md") && !f.name.startsWith(".")).map((f) => `${map.transcripts}/${y.name}/${m.name}/${d.name}/${w.name}/${f.name}`).sort();
-      if (files.length) days.push({ date, writer: w.name, files });
+  for (const role of ["transcripts", "live"]) {
+    const base = path.join(root, map[role]);
+    for (const y of ls(base)) for (const m of ls(path.join(base, y.name))) for (const d of ls(path.join(base, y.name, m.name))) {
+      if (!d.isDirectory()) continue;
+      const date = `${y.name}-${m.name}-${d.name}`; if (!DAY.test(date)) continue;
+      for (const w of ls(path.join(base, y.name, m.name, d.name))) {
+        if (!w.isDirectory()) continue;
+        if (!mine(w.name)) { foreign.add(w.name); continue; }
+        const dir = path.join(base, y.name, m.name, d.name, w.name);
+        const files = ls(dir).filter((f) => f.isFile() && f.name.endsWith(".md") && !f.name.startsWith(".")).map((f) => `${map[role]}/${y.name}/${m.name}/${d.name}/${w.name}/${f.name}`);
+        if (!files.length) continue;
+        const key = `${date} ${w.name}`, day = byDay.get(key) ?? byDay.set(key, { date, writer: w.name, files: [], live: [] }).get(key);
+        day.files.push(...files); if (role === "live") day.live.push(...files);
+      }
     }
   }
-  return { days: days.sort((a, b) => (a.date + a.writer < b.date + b.writer ? -1 : 1)), foreign: [...foreign].sort() };
+  for (const d of byDay.values()) { d.files.sort(); d.live.sort(); }
+  return { days: [...byDay.values()].sort((a, b) => (a.date + a.writer < b.date + b.writer ? -1 : 1)), foreign: [...foreign].sort() };
+}
+
+// ---- sealing: move a finished day from live to the archive, before it is digested, so every citation names the file where it stays ----
+
+/** Append to `dest` the blocks of `text` it does not already hold (by block id). A dest that does not exist gets the whole text. */
+function mergeTranscript(dest, text) {
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  if (!fs.existsSync(dest)) { fs.writeFileSync(dest, text); return; }
+  const old = fs.readFileSync(dest, "utf8"), have = new Set(parseTranscript(old).blocks.map((b) => b.id));
+  const add = parseTranscript(text).blocks.filter((b) => !have.has(b.id)).map((b) => renderBlock(b) + "\n").join("");
+  if (add) fs.appendFileSync(dest, (old.endsWith("\n\n") ? "" : old.endsWith("\n") ? "\n" : "\n\n") + add);
+}
+
+/**
+ * Move the day's live files into the archive. Returns { day, undo }: the day with archive paths, and a function that puts everything
+ * back (for a digest that failed: the day must stay searchable). A file is renamed aside before it is read, so a message appended
+ * meanwhile starts a new live file and is not lost. A crash part way leaves blocks that the next run merges without duplicating.
+ */
+export function sealDay(root, day, map = currentMap()) {
+  const moved = [];
+  const undo = () => {
+    for (const m of moved.reverse()) {
+      mergeTranscript(path.join(root, m.live), m.text);
+      if (m.before === null) fs.rmSync(path.join(root, m.archive), { force: true });
+      else fs.writeFileSync(path.join(root, m.archive), m.before);
+      fs.rmSync(m.aside, { force: true });
+    }
+    moved.length = 0;
+  };
+  const files = new Set(day.files.filter((f) => !day.live?.includes(f)));
+  try {
+    for (const live of day.live ?? []) {
+      const archive = map.transcripts + live.slice(map.live.length), dest = path.join(root, archive);
+      const aside = path.join(root, path.dirname(live), `.${path.basename(live)}.sealing`);
+      fs.renameSync(path.join(root, live), aside);
+      const text = fs.readFileSync(aside, "utf8"), before = fs.existsSync(dest) ? fs.readFileSync(dest, "utf8") : null;
+      moved.push({ live, archive, aside, text, before });
+      mergeTranscript(dest, text);
+      files.add(archive);
+    }
+  } catch (e) { undo(); throw e; }
+  const done = () => { for (const m of moved) fs.rmSync(m.aside, { force: true }); };
+  return { day: { ...day, files: [...files].sort(), live: [] }, undo, done };
 }
 
 export const inputHash = (root, files) => sha(files.map((f) => f + "\0" + sha(fs.readFileSync(path.join(root, f)))).join("\n")).slice(0, 16);
@@ -55,7 +106,7 @@ export const inputHash = (root, files) => sha(files.map((f) => f + "\0" + sha(fs
  * same input. Per writer the OLDEST and the NEWEST due day (design 2026-11-19): the present stays current, a backlog drains one night at a time.
  */
 export function dueDays(root, days, ledger = {}, { today, graceOk = true } = {}) {
-  const due = days.filter((d) => d.date < today && graceOk && ledger[`${d.date}|${d.writer}`]?.input !== inputHash(root, d.files));
+  const due = days.filter((d) => d.date < today && graceOk && (d.live?.length > 0 || ledger[`${d.date}|${d.writer}`]?.input !== inputHash(root, d.files)));
   const byWriter = new Map();
   for (const d of due) (byWriter.get(d.writer) ?? byWriter.set(d.writer, []).get(d.writer)).push(d);
   const out = [];
@@ -345,7 +396,11 @@ export async function runNightly({ root, writers, prefix = "", ledger, today, va
   const wasOpen = new Set(skipModels); let dirty = false;
   const { days, foreign } = writerDays(root, writers, { map, prefix }), out = { written: 0, appended: 0, unchanged: 0, changed: 0, failed: 0, foreign: foreign.length, failures: [] };
   for (const day of dueDays(root, days, ledger, { today })) {
-    const r = await digestDay({ root, day, variant, model, routerUrl, map, open, now, backoffMs, sleep, skipModels });
+    const sealed = sealDay(root, day, map);
+    let r;
+    try { r = await digestDay({ root, day: sealed.day, variant, model, routerUrl, map, open, now, backoffMs, sleep, skipModels }); }
+    catch (e) { sealed.undo(); throw e; }
+    if (r.status === "failed") sealed.undo(); else sealed.done();
     // every failed attempt (also those a retry later cured) goes to the history; a day that stayed failed is also listed in the result
     appendFailures(failLog, (r.attempts ?? []).map((a) => ({ at: stamp(new Date()), writer: day.writer, day: day.date, final: r.status === "failed" && a === r.attempts.at(-1), ...a })));
     for (const m of skipModels) if (!wasOpen.has(m)) { wasOpen.add(m); breaker[m] = { until: new Date(nowMs + breakerMs).toISOString(), since: stamp(now) }; dirty = true; }
