@@ -12,6 +12,7 @@ import { openSession as realOpen } from "./pi.mjs";
 import { currentMap } from "./vault-map.mjs";
 import { parseTranscript, renderBlock } from "./transcript.mjs";
 import { renderFrontmatter } from "./manager/fm.mjs";
+import { MENTION_PROMPT, validateMentions, mergeMentions, mentionText, entityPages } from "./mentions.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const sha = (s) => crypto.createHash("sha256").update(s).digest("hex");
@@ -251,7 +252,7 @@ const link = (b) => `[[${b.file}#^${b.id}]]`;
 // search calls when the type of information precedes the line). Each item is ONE line in the file, however long: never wrap it.
 const LABELS = { summary: "SUMMARY", decisions: "DECISION", actions: "ACTION", open: "OPEN", preferences: "PREFERENCE", facts: "FACT", corrections: "CORRECTION", events: "EVENT" };
 export const labelOf = (title) => LABELS[String(title).trim().toLowerCase()] ?? (String(title).trim().toUpperCase().replace(/[^A-Z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "ITEM");
-export function renderDigest(sections, blocks, meta, { seqStart = 1 } = {}) {
+export function renderDigest(sections, blocks, meta, { seqStart = 1, mentions = [] } = {}) {
   const byN = new Map(blocks.map((b) => [b.n, b]));
   const cited = new Set(sections.flatMap((s) => s.items.flatMap((i) => i.refs)));
   const fm = ["---", "kind: digest", "level: day", `date: ${meta.date}`, `writer: ${meta.writer}`, `variant: ${meta.variant}`, `model: ${JSON.stringify(meta.model ?? "")}`,
@@ -262,6 +263,7 @@ export function renderDigest(sections, blocks, meta, { seqStart = 1 } = {}) {
     const label = labelOf(s.title);
     for (const it of s.items) body.push(`- ${label}: ${it.text.trim().replace(/\s+/g, " ")} ${[...new Set(it.refs)].sort((a, b) => a - b).map((n) => link(byN.get(n))).join(" ")} ^${String(++seq).padStart(3, "0")}`);
   }
+  for (const m of mentions) body.push(`- ENTITY: ${mentionText(m)} ${m.refs.map((n) => link(byN.get(n))).join(" ")} ^${String(++seq).padStart(3, "0")}`);
   body.push("");
   if (!sections.length) body.push("Nothing worth keeping.", "");
   return { markdown: fm.join("\n") + "\n" + body.join("\n"), stats: { noise: meta.noise ?? 0, sections: sections.length, items: sections.reduce((n, s) => n + s.items.length, 0), blocks: blocks.length, blocksCited: cited.size, words: body.join(" ").split(/\s+/).length } };
@@ -347,28 +349,31 @@ export async function runDigest(args) {
 }
 
 /** One model. Returns { ok, markdown?, stats?, calls, rejections }. Writes nothing. */
-async function runDigestOne({ root, day, variant = DEFAULT_VARIANT, model, routerUrl, map = currentMap(), open = realOpen, maxChars = 150000, after = 0, now = new Date(), backoffMs = [5000, 20000], sleep = sleepMs }) {
-  const blocks = loadBlocks(root, day.files), system = loadPrompt(variant), res = { ok: false, calls: 0, rejections: [], attempts: [] };
+async function runDigestOne({ root, day, variant = DEFAULT_VARIANT, model, routerUrl, map = currentMap(), open = realOpen, maxChars = 150000, after = 0, now = new Date(), backoffMs = [5000, 20000], sleep = sleepMs, entities = false }) {
+  const pages = entities ? entityPages(root, map) : [], known = pages.map((p) => p.name).slice(0, 400), named = [];
+  const blocks = loadBlocks(root, day.files), system = loadPrompt(variant) + (entities ? MENTION_PROMPT + (known.length ? `Names already recorded: ${known.join("; ")}\n` : "") : ""), res = { ok: false, calls: 0, rejections: [], attempts: [] };
   if (!blocks.length) return { ...res, ok: true, empty: true, markdown: null, stats: { blocks: 0 } };
   const talk = blocks.filter((b) => !b.noise && b.n > after), noise = blocks.filter((b) => b.noise && b.n > after).length, parts = [], chunks = chunkBlocks(talk, maxChars);
   if (!talk.length) return { ...res, ok: true, empty: true, markdown: null, stats: { blocks: blocks.length, noise } };
   for (const [ci, chunk] of chunks.entries()) {
     const max = blocks.length, shown = new Set(chunk.map((b) => b.n));
-    let accepted = null;
+    let accepted = null, listed = [];
     for (let attempt = 1; !accepted; attempt++) {
       let submits = 0, rejected = 0, session = null, dispose = () => {}, fail = null;
       const t0 = Date.now();
       const factory = (pi) => pi.registerTool({
         name: "submit_digest", label: "Submit digest",
         description: "Submit the digest of the blocks shown. Rejected submissions list what to fix.",
-        parameters: Type.Object({ sections: Type.Array(Type.Object({ title: Type.String(), items: Type.Array(Type.Object({ text: Type.String(), refs: Type.Array(Type.Number()) })) })) }),
+        parameters: Type.Object({ sections: Type.Array(Type.Object({ title: Type.String(), items: Type.Array(Type.Object({ text: Type.String(), refs: Type.Array(Type.Number()) })) })),
+          ...(entities ? { entities: Type.Array(Type.Object({ name: Type.String(), kind: Type.String(), refs: Type.Array(Type.Number()) })) } : {}) }),
         async execute(_id, p) {
           if (++submits > 4) throw new Error("too many rejected submissions");
           const v = validateDigest(p, { max });
           const stray = v.ok ? [] : v.errors;
           for (const s of p.sections ?? []) for (const it of s.items ?? []) for (const r of it.refs ?? []) if (Number.isInteger(r) && !shown.has(r) && r >= 1 && r <= max) stray.push(`"${s.title}": #${r} is outside the blocks shown to you`);
+          if (entities) stray.push(...validateMentions(p.entities, { blocks: chunk }));
           if (stray.length) { rejected++; res.rejections.push(stray.slice(0, 6).join(" | ").slice(0, 500)); throw new Error("REJECTED:\n- " + stray.join("\n- ")); }
-          accepted = p.sections;
+          accepted = p.sections; listed = entities ? (p.entities ?? []) : [];
           return text("Accepted. Reply with one word.");
         },
       });
@@ -393,11 +398,11 @@ async function runDigestOne({ root, day, variant = DEFAULT_VARIANT, model, route
       if (!isTransient(fail) || attempt > backoffMs.length) return { ...res, error: `no accepted digest for part ${ci + 1}`, failure: rec };
       await sleep(backoffMs[attempt - 1]);
     }
-    parts.push(accepted);
+    parts.push(accepted); named.push(...listed);
   }
   const meta = { noise, date: day.date, writer: day.writer, variant, model, generated: now.toISOString().replace(/\.\d+Z$/, "Z"), input: inputHash(root, day.files) };
-  const sections = mergeSections(parts), r = renderDigest(sections, blocks, meta);
-  return { ...res, ok: true, ...r, sections, meta, chunks: chunks.length };
+  const sections = mergeSections(parts), mentions = mergeMentions(named, pages), r = renderDigest(sections, blocks, meta, { mentions });
+  return { ...res, ok: true, ...r, sections, mentions, meta, chunks: chunks.length };
 }
 
 // ---- writing: append-only ------------------------------------------------------------------------------------------------
@@ -411,11 +416,11 @@ const stamp = (d) => d.toISOString().replace(/\.\d+Z$/, "Z");
  * never renumbered). If the already-digested blocks changed, write nothing and say so ({status: "changed-history"}).
  * Returns { status, rel, ... }: written | appended | unchanged | changed-history | failed. An all-noise day still gets a stub (one digest per transcript day).
  */
-export async function digestDay({ root, day, variant = DEFAULT_VARIANT, model, routerUrl, map = currentMap(), open = realOpen, now = new Date(), maxChars, backoffMs, sleep, skipModels }) {
+export async function digestDay({ root, day, variant = DEFAULT_VARIANT, model, routerUrl, map = currentMap(), open = realOpen, now = new Date(), maxChars, backoffMs, sleep, skipModels, entities }) {
   const rel = digestRel(map, day.date, day.writer), abs = path.join(root, rel), blocks = loadBlocks(root, day.files), input = inputHash(root, day.files);
   const base = { rel, input, variant, blocks: blocks.length };
   if (!fs.existsSync(abs)) {
-    const r = await runDigest({ root, day, variant, model, routerUrl, map, open, now, maxChars, backoffMs, sleep, skipModels });
+    const r = await runDigest({ root, day, variant, model, routerUrl, map, open, now, maxChars, backoffMs, sleep, skipModels, entities });
     if (!r.ok) return { ...base, status: "failed", error: r.error, rejections: r.rejections, failure: r.failure, attempts: r.attempts };
     const md = r.markdown ?? renderDigest([], blocks, { date: day.date, writer: day.writer, variant, model, generated: stamp(now), input, noise: r.stats?.noise ?? 0 }).markdown;
     fs.mkdirSync(path.dirname(abs), { recursive: true }); fs.writeFileSync(abs, md);
@@ -424,12 +429,12 @@ export async function digestDay({ root, day, variant = DEFAULT_VARIANT, model, r
   const old = fs.readFileSync(abs, "utf8"), n = Number(fmGet(old, "blocks") ?? 0), h = fmGet(old, "blocks_hash");
   if (blocks.length < n || blocksHash(blocks, n) !== h) return { ...base, status: "changed-history", digested: n };
   if (blocks.length === n) return { ...base, status: "unchanged" };
-  const r = await runDigest({ root, day, variant, model, routerUrl, map, open, now, maxChars, after: n, backoffMs, sleep, skipModels });
+  const r = await runDigest({ root, day, variant, model, routerUrl, map, open, now, maxChars, after: n, backoffMs, sleep, skipModels, entities });
   if (!r.ok) return { ...base, status: "failed", error: r.error, rejections: r.rejections, failure: r.failure, attempts: r.attempts };
   const lastSeq = Math.max(0, ...[...old.matchAll(/ \^(\d{3})\s*$/gm)].map((m) => Number(m[1])));
   let add = "";
   if (r.markdown) {
-    const fresh = renderDigest(r.sections, blocks, { date: day.date, writer: day.writer, variant, model, generated: stamp(now), input, noise: r.stats.noise }, { seqStart: lastSeq + 1 });
+    const fresh = renderDigest(r.sections, blocks, { date: day.date, writer: day.writer, variant, model, generated: stamp(now), input, noise: r.stats.noise }, { seqStart: lastSeq + 1, mentions: r.mentions });
     add = `\n## Late arrivals (${stamp(now)}, blocks ${n + 1} to ${blocks.length})\n\n` + fresh.markdown.split("\n").filter((l) => l.startsWith("- ")).join("\n") + "\n";
   } else add = `\n## Late arrivals (${stamp(now)}, blocks ${n + 1} to ${blocks.length})\n\nNothing worth keeping.\n`;
   let next = old.replace(/^blocks:.*$/m, `blocks: ${blocks.length}`).replace(/^blocks_hash:.*$/m, `blocks_hash: ${blocksHash(blocks, blocks.length)}`).replace(/^input:.*$/m, `input: ${input}`);
@@ -442,7 +447,7 @@ export async function digestDay({ root, day, variant = DEFAULT_VARIANT, model, r
  * One night's pass for this host's writers: the oldest and newest undigested day per writer (dueDays), each through digestDay. Updates `ledger`
  * in place. A transcript whose digested history changed becomes an open Registry question (once) and is never touched. Returns counts.
  */
-export async function runNightly({ root, writers, prefix = "", ledger, today, variant = DEFAULT_VARIANT, model, routerUrl, map = currentMap(), open = realOpen, now = new Date(), failLog, backoffMs, sleep, breakerFile, breakerMs = 15 * 60e3, date }) {
+export async function runNightly({ root, writers, prefix = "", ledger, today, variant = DEFAULT_VARIANT, model, routerUrl, map = currentMap(), open = realOpen, now = new Date(), failLog, backoffMs, sleep, breakerFile, breakerMs = 15 * 60e3, date, entities = false }) {
   const blocked = noteIgnoreProblem(root, map, now);
   if (blocked) return { blocked, written: 0, appended: 0, unchanged: 0, changed: 0, failed: 0, foreign: 0, unclaimed: 0, failures: [] };
   recoverSealing(root, map);
@@ -452,7 +457,7 @@ export async function runNightly({ root, writers, prefix = "", ledger, today, va
   for (const day of dueDays(root, date ? days.filter((d) => d.date === date) : days, ledger, { today })) {
     const sealed = sealDay(root, day, map);
     let r;
-    try { r = await digestDay({ root, day: sealed.day, variant, model, routerUrl, map, open, now, backoffMs, sleep, skipModels }); }
+    try { r = await digestDay({ root, day: sealed.day, variant, model, routerUrl, map, open, now, backoffMs, sleep, skipModels, entities }); }
     catch (e) { sealed.undo(); throw e; }
     if (r.status === "failed") sealed.undo(); else sealed.done();
     // every failed attempt (also those a retry later cured) goes to the history; a day that stayed failed is also listed in the result

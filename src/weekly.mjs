@@ -29,7 +29,7 @@ export function parseDaily(content) {
   const out = [];
   for (const line of content.split("\n")) {
     const m = /^- (.+?)((?:\s+\[\[[^\]]+\]\])+)\s+\^(\d{3,})\s*$/.exec(line);
-    if (m) out.push({ seq: Number(m[3]), text: m[1], links: m[2].match(/\[\[[^\]]+\]\]/g) });
+    if (m && !m[1].startsWith("ENTITY: ")) out.push({ seq: Number(m[3]), text: m[1], links: m[2].match(/\[\[[^\]]+\]\]/g) });
   }
   return out;
 }

@@ -152,7 +152,7 @@ export async function main(env = process.env) {
     if (Date.now() < retryAfter) return;
     const root = fs.realpathSync(vaultRoot), { commitAll } = await import("./git.mjs");
     let ledger = {}; try { ledger = JSON.parse(fs.readFileSync(dgLedger, "utf8")); } catch { /* none yet */ }
-    const out = await D.runNightly({ root, writers: dgWriters, prefix: dgPrefix, ledger, today, variant: dgVariant, model: env.MANAGER_DIGEST_MODEL || model, routerUrl, failLog: path.join(gitDir, "digest-failures.jsonl"), breakerFile: dgBreaker });
+    const out = await D.runNightly({ root, writers: dgWriters, prefix: dgPrefix, ledger, today, variant: dgVariant, model: env.MANAGER_DIGEST_MODEL || model, routerUrl, failLog: path.join(gitDir, "digest-failures.jsonl"), breakerFile: dgBreaker, entities: env.MANAGER_DIGEST_ENTITIES === "1" });
     if (out.blocked) { // not done for today: look again in half an hour
       log({ digest: "blocked", reason: out.blocked });
       try { fs.writeFileSync(dgRetry, String(Date.now() + 30 * 60e3)); } catch { /* best effort */ }
@@ -189,6 +189,26 @@ export async function main(env = process.env) {
     if (!out.failed) { try { fs.writeFileSync(dgStamp, today); fs.rmSync(dgRetry, { force: true }); } catch { /* retry next pass */ } }
     else { try { fs.writeFileSync(dgRetry, String(Date.now() + 30 * 60e3)); } catch { /* best effort */ } }
   };
+  // Entity records from the digests' mention lines (entity-records.mjs): the designated manager only, since records are shared data. Once a day from
+  // MANAGER_ENTITY_RECORDS_HOUR (default 5, after the digests of other copies of the vault have synced). Off unless MANAGER_ENTITY_RECORDS=1;
+  // MANAGER_ENTITY_RECORDS_WHEN_PAUSED=1 lets it run while the rest of the manager stays paused (it only appends, every line cited).
+  const erStamp = path.join(gitDir, "entity-records-last-run"), erDone = path.join(gitDir, "entity-records.json");
+  let erRetry = 0;                                                  // after a failure, wait: not a model call on every poll
+  const nightlyRecords = async () => {
+    if (env.MANAGER_ENTITY_RECORDS !== "1" || (env.MANAGER_ENTITY_RECORDS_WHEN_PAUSED !== "1" && controlState(env.MANAGER_CONTROL) !== "running")) return;
+    const D = await import("../digest.mjs"), today = D.todayIn(dgZone);
+    const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: dgZone, hour: "2-digit", hourCycle: "h23" }).format(new Date()).slice(0, 2));
+    if (hour < Number(env.MANAGER_ENTITY_RECORDS_HOUR ?? 5)) return;
+    let last = ""; try { last = fs.readFileSync(erStamp, "utf8").trim(); } catch { /* never run */ }
+    if (last === today || Date.now() < erRetry || !(await routerUp(routerUrl))) return;
+    const R = await import("../entity-records.mjs"), { commitAll } = await import("./git.mjs");
+    let done = {}; try { done = JSON.parse(fs.readFileSync(erDone, "utf8")); } catch { /* none yet */ }
+    const r = await R.runRecords({ root: fs.realpathSync(vaultRoot), done, today, model: env.MANAGER_DIGEST_MODEL || model, routerUrl, save: (d) => fs.writeFileSync(erDone, JSON.stringify(d)) });
+    const c = commitAll(vaultRoot, gitDir, `entity records: ${r.created} new, ${r.updated} updated`);
+    log({ entityRecords: "done", ...r, commit: c });
+    if (r.failed) erRetry = Date.now() + 30 * 60e3;
+    else if (!r.left) fs.writeFileSync(erStamp, today);
+  };
   const step = makeStepper({
     control: env.MANAGER_CONTROL, log, status,
     maintFn: (write) => { if (Date.now() - lastMaint < maintEveryMs) return null; lastMaint = Date.now(); nightly(write); return maintain({ vaultRoot, gitDir, write, mode: env.MANAGER_RECONCILE ?? "full", log }); },
@@ -204,6 +224,7 @@ export async function main(env = process.env) {
     try { state = await step(); } catch (e) { log({ stepError: String(e.message).slice(0, 160) }); }
     try { await nightlyDigest(); } catch (e) { log({ digestError: String(e.message).slice(0, 160) }); }
     try { await nightlyEntities(); } catch (e) { log({ entitiesError: String(e.message).slice(0, 160) }); }
+    try { await nightlyRecords(); } catch (e) { log({ entityRecordsError: String(e.message).slice(0, 160) }); }
     try { await nightlyJudge(); } catch (e) { log({ judgeError: String(e.message).slice(0, 160) }); }
     fs.writeFileSync(heartbeat, JSON.stringify({ t: Date.now(), state, conflicts: status.conflicts }));   // freshness = health
     await new Promise((r) => setTimeout(r, intervalMs));
