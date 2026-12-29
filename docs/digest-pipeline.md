@@ -258,3 +258,11 @@ sentences are added. By hand: `cli.mjs quarterly due|run --quarter YYYY-Qn|now [
 `src/yearly.mjs`, prompt `prompts/yearly.md`; quarterly and yearly share `src/rollup.mjs`. One file per year per writer: `<yearly>/YYYY/<writer>.md`, one quoted
 section per quarter with id `^q1` ... `^q4`, citing the quarterly file's month sections. At most 5 sentences and 150 words a quarter. A quarter is written once it is
 over and both levels below have nothing left to write for it (in practice 1 January, April, July and October).
+
+## Entity lines and records (operator, 2026-12-29; built, not released)
+
+* **Digest** (`MANAGER_DIGEST_ENTITIES=1`; `DIGEST_ENTITIES=1` by hand): a daily digest ends with `- ENTITY: [[Name]] (Kind) <citations> ^NNN` lines, one per thing named that day. Code writes the link and spells the name as its page does. Weekly and higher digests skip these lines.
+* **Records** (`MANAGER_ENTITY_RECORDS=1`, `..._WHEN_PAUSED=1`, `..._HOUR`, default 5; designated manager only): reads the entity lines of every writer's daily digests and appends dated, cited lines to the entity's page, only for lasting information. A passing mention adds nothing and makes no page. Pages a person edits are only appended to; generated (fact) pages are left alone. State: `<git dir>/entity-records.json`.
+* This replaces, for digests, the blind-link creation rule of section 4 (three mentions, else one at random).
+* **Regenerating** the existing dailies: stop the manager, move the digest folders (daily to yearly) aside, run `digest full` with `DIGEST_ENTITIES=1` and a fresh ledger. Weekly and higher digests must be rebuilt too, because they cite daily lines.
+

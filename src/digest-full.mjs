@@ -11,7 +11,7 @@ import { currentMap } from "./vault-map.mjs";
 const after = (date) => new Date(Date.parse(date + "T00:00:00Z") + 86400e3).toISOString().slice(0, 10);
 const LEVELS = [["week", runWeekly], ["month", runMonthly], ["quarter", quarterly.run], ["year", yearly.run]];
 
-export async function runFull({ root, writers, prefix = "", ledger, today, model, routerUrl, map = currentMap(), open, failLog, backoffMs, sleep, onDay = () => {} }) {
+export async function runFull({ root, writers, prefix = "", ledger, today, model, routerUrl, map = currentMap(), open, failLog, backoffMs, sleep, onDay = () => {}, entities = false }) {
   const blocked = noteIgnoreProblem(root, map);
   if (blocked) return { blocked, days: 0, stoppedAt: "start", failures: [] };
   recoverSealing(root, map);
@@ -30,7 +30,7 @@ export async function runFull({ root, writers, prefix = "", ledger, today, model
     return true;
   };
   for (const [i, date] of dates.entries()) {
-    const ok = take("day", await runNightly({ ...common, ledger, today: after(date), date })) && (await rollups(after(date)));
+    const ok = take("day", await runNightly({ ...common, ledger, today: after(date), date, entities })) && (await rollups(after(date)));
     onDay({ date, n: i + 1, of: dates.length, ok });
     if (!ok) { out.stoppedAt = date; return out; }
   }

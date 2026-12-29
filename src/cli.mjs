@@ -3,6 +3,7 @@
 //   VAULT_ROOT=/vault node src/cli.mjs brief  < request.json   (request: {turns, briefings, hint})
 //   VAULT_ROOT=/vault node src/cli.mjs ask "question" [--ask-as "David's wife"] [--detail bullets|medium|high]   cited answer from the vault (perspective only; never limits what is searched)
 //   DIGEST_WRITERS=w1,w2 [DIGEST_ZONE=America/Chicago] node src/cli.mjs digest due|now|full|claim|run|compare   daily digests of THIS host's writers only (run/compare: --writer W --date D [--variant V | --variants a,b] [--out FILE|DIR]; writes nothing into the vault)
+//   VAULT_ROOT=/vault [ENTITY_RECORDS_STATE=/state/entity-records.json] node src/cli.mjs entity-records due|run [--limit N]   records from the digests' ENTITY lines (run WRITES; the designated manager's copy only; DIGEST_ENTITIES=1 makes `digest` write those lines)
 //   VAULT_ROOT=/vault node src/cli.mjs read '[[Note#^block]]'
 //   VAULT_ROOT=/vault node src/cli.mjs search "words"
 //   VAULT_ROOT=/vault INSTANCE=<writer-id> node src/cli.mjs append  < message.json   (transcript producer; no model)
@@ -51,7 +52,7 @@ if (cmd === "read") {
     const to = opt("--out"), results = [];
     if (sub === "compare" && to) fs.mkdirSync(to, { recursive: true });
     for (const variant of variants) {
-      const t0 = Date.now(), r = await D.runDigest({ root: rr, day, variant, model, routerUrl, maxChars: opt("--chunk") ? Number(opt("--chunk")) : undefined });
+      const t0 = Date.now(), r = await D.runDigest({ root: rr, day, variant, model, routerUrl, entities: process.env.DIGEST_ENTITIES === "1", maxChars: opt("--chunk") ? Number(opt("--chunk")) : undefined });
       const file = r.markdown && to ? (sub === "compare" ? path.join(to, `${variant}.md`) : to) : null;
       if (file) fs.writeFileSync(file, r.markdown);
       results.push({ variant, ok: r.ok, ...r.stats, chunks: r.chunks, calls: r.calls, ms: Date.now() - t0, rejections: r.rejections?.length, error: r.error, out: file });
@@ -66,7 +67,7 @@ if (cmd === "read") {
     if (stateFile) { try { ledger = JSON.parse(fs.readFileSync(stateFile, "utf8")); } catch { /* none yet */ } }
     const today = opt("--today") ?? D.todayIn(process.env.DIGEST_ZONE ?? "UTC");
     const failLog = process.env.DIGEST_FAILURES ?? (stateFile ? path.join(path.dirname(stateFile), "digest-failures.jsonl") : undefined);
-    const r = await D.runNightly({ root: rr, writers, prefix, ledger, today, variant: opt("--variant") ?? D.DEFAULT_VARIANT, model, routerUrl, failLog });
+    const r = await D.runNightly({ root: rr, writers, prefix, ledger, today, variant: opt("--variant") ?? D.DEFAULT_VARIANT, model, routerUrl, failLog, entities: process.env.DIGEST_ENTITIES === "1" });
     if (stateFile) fs.writeFileSync(stateFile, JSON.stringify(ledger));
     out({ today, ...r });
     if (r.blocked) { process.stderr.write(r.blocked + "\n"); process.exit(78); }
@@ -88,7 +89,7 @@ if (cmd === "read") {
       if (stateFile) fs.writeFileSync(stateFile, JSON.stringify(ledger));
       process.stderr.write(`${date} (${n}/${of}) ${ok ? "done" : "FAILED"}\n`);
     };
-    const r = await runFull({ root: rr, writers, prefix, ledger, today, model, routerUrl, failLog, onDay });
+    const r = await runFull({ root: rr, writers, prefix, ledger, today, model, routerUrl, failLog, onDay, entities: process.env.DIGEST_ENTITIES === "1" });
     out({ today, ...r });
     if (r.blocked) { process.stderr.write(r.blocked + "\n"); process.exit(78); }
     if (r.stoppedAt) process.exit(1);
@@ -98,6 +99,17 @@ if (cmd === "read") {
     const rows = D.recentFailures(file, Number(opt("--hours") ?? 24) * 3600e3);
     out({ file, hours: Number(opt("--hours") ?? 24), count: rows.length, final: rows.filter((r) => r.final).length, failures: rows });
   } else { process.stderr.write("usage: cli.mjs digest due|run|compare|now|full|claim|failures\n"); process.exit(64); }
+} else if (cmd === "entity-records") {
+  const R = await import("./entity-records.mjs"), D = await import("./digest.mjs");
+  const [sub] = args, opt = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : undefined; };
+  const stateFile = process.env.ENTITY_RECORDS_STATE, today = D.todayIn(process.env.DIGEST_ZONE ?? "UTC"), rr = fs.realpathSync(root);
+  let done = {}; if (stateFile) { try { done = JSON.parse(fs.readFileSync(stateFile, "utf8")); } catch { /* none yet */ } }
+  if (sub === "due") out(R.pendingMentions(rr, done, { today }).map((g) => ({ date: g.date, name: g.name, kind: g.kind })));
+  else if (sub === "run") {
+    if (!stateFile) { process.stderr.write("ENTITY_RECORDS_STATE is required: without it the next run would add the same lines again\n"); process.exit(64); }
+    const r = await R.runRecords({ root: rr, done, today, model: process.env.DIGEST_MODEL || process.env.MODEL || "role/cheap-worker", routerUrl: process.env.ROUTER_URL ?? "http://prefixrouter:8787", limit: Number(opt("--limit") ?? 200), save: (d) => fs.writeFileSync(stateFile, JSON.stringify(d)) });
+    out(r); if (r.failed) process.exit(1);
+  } else { process.stderr.write("usage: cli.mjs entity-records due|run [--limit N]\n"); process.exit(64); }
 } else if (cmd === "weekly") {
   // Weekly digests from the daily ones. due: what is pending. run --writer W --date D: print that whole week, write nothing.
   // now: the pass the manager runs after the dailies (oldest and newest pending day per writer); --all: every pending day.
