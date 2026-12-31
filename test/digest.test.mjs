@@ -236,7 +236,7 @@ test("the failure history rotates once at 64 KB and never throws", () => {
   const row = { at: new Date().toISOString(), class: "x", detail: "y".repeat(1000) };
   for (let i = 0; i < 80; i++) appendFailures(f, [row]);
   assert.ok(fs.existsSync(f + ".1")); assert.ok(fs.statSync(f).size < 70 * 1024);
-  assert.doesNotThrow(() => appendFailures("/proc/nope/x/y.jsonl", [row]));
+  assert.doesNotThrow(() => appendFailures(path.join(f, "x", "y.jsonl"), [row]));
 });
 
 test("model chain: the first model that works writes the digest; a failed one is not retried and is remembered for the pass; the last is retried; the front matter names the writer", async () => {
