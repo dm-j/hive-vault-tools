@@ -269,3 +269,15 @@ over and both levels below have nothing left to write for it (in practice 1 Janu
 * **Two of one name:** pages titled `David` and `David (Chen)`, or sharing an alias, are each asked about; unsure lines become a question in `Registry/Questions`. **While only one page exists, a second person of that name cannot be told apart reliably**: make their page first if you know of one.
 * **Order:** `digest full` with `DIGEST_ENTITIES=1` and `ENTITY_RECORDS_STATE` runs, for each day: daily, weekly and higher, then entity pages. Nightly, the designated manager runs the pages once a day (`MANAGER_ENTITY_RECORDS=1`).
 * **Regenerating:** stop the manager, move the digest folders aside, use a fresh digest ledger and a fresh records state. For a trial, point the `entities` role at an empty folder so hand-written pages are not mixed in.
+
+## Instance inboxes and conflict merging (operator, 2027-01-01; on branch `inbox-wiki`, not released)
+
+Run per instance: `INSTANCE_ID=<writer id> WIKI_STATE=<file outside the vault> cli.mjs wiki watch` (`WIKI_DEBOUNCE_MIN`, default 10).
+
+* **Own inbox, maildir style:** `<inbox>/<instance>/` quiet for the debounce, then `working/`, then `originals` (unchanged, paragraph ids), then claims on the entity pages citing those paragraphs. A failure leaves the original `pending`, tried again after 30 minutes.
+* **Object detection** (`HIVE_VISION_DETECTOR_URL`): `objects.md` beside the image lists labels, confidence and boxes, and a citable `Objects detected:` paragraph goes in the sidecar. A name there is a face match. If no detector answers, the image waits and is retried.
+* **Images** (up to 5 MB for the description) are described by `VISION_MODEL` (default `role/vision`), which sends them to that provider; the description is what gets cited. A dropped text's `confidence` and `source` frontmatter reach the digest; a claim less than certain is marked, and never replaces one that is not.
+* **Folders:** an instance marks its folder with `.instance`; the manager's ingest leaves marked folders alone. Between 03:00 and 06:00 an instance removes its own folder if nothing is waiting.
+* **Conflict copies** (entity pages and rulings): the n-th marked folder by name waits n debounces, then merges by code; the same inputs give the same bytes. Added claims are kept, superseded wins, a claim found in two places stays in one, identical wording on a page is joined, free text that differs is kept under `## Conflicting text (check)`. Both versions are copied to `conflict-backups/` beside the state file.
+* **Not built:** a model pass over near-duplicate claims or clashing text; PDF and other non-image originals (they wait as `needs-extraction`); merging conflicts in digests; Ansible service.
+

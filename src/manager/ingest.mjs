@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { currentMap } from "../vault-map.mjs";
 import { renderFrontmatter, writeAtomic, splitDoc, patchMeta } from "./fm.mjs";
 
 const TEXT_EXT = new Map([[".md", "text/markdown"], [".markdown", "text/markdown"], [".txt", "text/plain"]]);
@@ -32,7 +33,7 @@ export function isStable(abs, minAgeMs = 2000, now = Date.now()) {
 }
 
 function findByHash8(vaultRoot, h8) {
-  const base = path.join(vaultRoot, "Originals");
+  const base = path.join(vaultRoot, currentMap().originals);
   if (!fs.existsSync(base)) return null;
   for (const y of fs.readdirSync(base)) for (const m of fs.existsSync(path.join(base, y)) ? fs.readdirSync(path.join(base, y)) : []) {
     const dir = path.join(base, y, m);
@@ -54,7 +55,7 @@ const provLine = (writer, submission, received, sub = "", name = "") =>
 // Who dropped this file? 00-Inbox/<file> and 00-Inbox/<folder>/... are the owner's (human) unless <folder> is a declared agent
 // writer. agentWriters undefined = legacy rule: every top-level folder is an agent writer's.
 export function inboxIdentity(rel, { agentWriters } = {}) {
-  const segs = rel.split("/").slice(1);                       // below 00-Inbox
+  const segs = rel.slice(currentMap().inbox.length + 1).split("/");
   const name = segs.pop();
   const first = segs[0];
   if (first !== undefined && (agentWriters === undefined || agentWriters.includes(first))) {
@@ -66,7 +67,7 @@ export function inboxIdentity(rel, { agentWriters } = {}) {
 // Earlier originals dropped under the same name (case-insensitive) in the same folder but with different bytes: a likely new version.
 // A HINT for the compiler (never an automatic supersession): the owner may equally have two different documents with one name.
 function sameNameOriginals(vaultRoot, name, sub, id) {
-  const base = path.join(vaultRoot, "Originals"), slug = slugify(name), out = [];
+  const base = path.join(vaultRoot, currentMap().originals), slug = slugify(name), out = [];
   if (!fs.existsSync(base)) return out;
   for (const y of fs.readdirSync(base)) {
     const yd = path.join(base, y);
@@ -130,8 +131,10 @@ export function writeSidecar(dirAbs, info) {
 export function registerOriginal(vaultRoot, inboxAbs, { now = new Date(), capturedWriters = [], agentWriters } = {}) {
   const root = fs.realpathSync(vaultRoot);
   const rel = path.relative(root, inboxAbs).split(path.sep).join("/");
-  if (!/^00-Inbox\/([^/]+\/)*[^/]+$/.test(rel) || rel.split("/").some((x) => x === ".." || x === "")) throw new Error(`not an inbox drop: ${rel}`);
-  const { writer, sub, name, agent } = inboxIdentity(rel, { agentWriters });
+  const map = currentMap();
+  if (!rel.startsWith(map.inbox + "/") || rel.split("/").some((x) => x === ".." || x === "")) throw new Error(`not an inbox drop: ${rel}`);
+  let { writer, sub, name, agent } = inboxIdentity(rel, { agentWriters });
+  if (agent) sub = sub.replace(/^working(\/|$)/, "");
   if (name.startsWith(".") || /\.(tmp|part)$/i.test(name) || name.includes("~syncthing~")) throw new Error(`incomplete or hidden file: ${name}`);
   const st = fs.lstatSync(inboxAbs);
   if (!st.isFile()) throw new Error("not a regular file");
@@ -159,11 +162,11 @@ export function registerOriginal(vaultRoot, inboxAbs, { now = new Date(), captur
 
   const ym = iso.slice(0, 7).split("-");
   const dirName = `${h8}-${slugify(name)}`;
-  const dirAbs = path.join(root, "Originals", ym[0], ym[1], dirName);
+  const dirAbs = path.join(root, map.originals, ym[0], ym[1], dirName);
   const ext = path.extname(name).toLowerCase().replace(/[^a-z0-9.]/g, "").slice(0, 12);   // safe on every replica
   const originalFile = `original${ext}`;
   if (!fs.existsSync(path.join(dirAbs, originalFile))) {
-    const tmp = path.join(root, "Originals", `.tmp-${h8}-${process.pid}`);
+    const tmp = path.join(root, map.originals, `.tmp-${h8}-${process.pid}`);
     fs.mkdirSync(tmp, { recursive: true });
     moveFile(inboxAbs, path.join(tmp, originalFile));
     fs.mkdirSync(path.dirname(dirAbs), { recursive: true });
@@ -179,7 +182,7 @@ export function registerOriginal(vaultRoot, inboxAbs, { now = new Date(), captur
 
 // Originals whose sidecar is missing (crash between move and sidecar write): rebuild.
 export function repairOrphans(vaultRoot, { now = new Date() } = {}) {
-  const base = path.join(vaultRoot, "Originals");
+  const base = path.join(vaultRoot, currentMap().originals);
   const fixed = [];
   if (!fs.existsSync(base)) return fixed;
   for (const y of fs.readdirSync(base)) {

@@ -95,7 +95,7 @@ export function validateRecord(draft, { max, current = [], others = [] }) {
 }
 
 /** One model call with one tool, down the model chain until a submission passes. */
-async function call({ tool, parameters, system, prompt, validate, model, routerUrl, open }) {
+export async function call({ tool, parameters, system, prompt, validate, model, routerUrl, open, images }) {
   const chain = parseModels(model);
   let error = "no model";
   for (const m of chain.length ? chain : [model]) {
@@ -113,7 +113,7 @@ async function call({ tool, parameters, system, prompt, validate, model, routerU
     try {
       const s = await open({ tools: [tool], factory, systemPrompt: system, model: m, routerUrl });
       dispose = s.dispose;
-      await s.session.prompt(prompt);
+      await s.session.prompt(prompt, images ? { images } : undefined);
     } catch (e) { error = String(e.message).slice(0, 160); } finally { dispose(); }
     if (accepted) return { ok: true, value: accepted };
   }
@@ -165,14 +165,14 @@ async function splitPage({ root, map, pageRel, name, limit, model, routerUrl, op
 }
 
 /** Add accepted claims to a page (made if new), moving what they replace to History. Returns the number added and replaced. */
-function apply({ root, map, page, name, kind, date, filedAs, lines, value, others }) {
+function apply({ root, map, page, name, kind, date, filedAs, lines, value, others, confidence }) {
   const pageRel = page?.rel ?? newPageRel(map, kind, name), abs = path.join(root, pageRel);
   let text = page ? fs.readFileSync(abs, "utf8").replace(/\r\n/g, "\n") : renderFrontmatter({ kind: "entity", entity_kind: kind, aliases: [] }) + `\n# ${name}\n`;
   const notes = entityNotes(root, map), moved = new Map();
   let added = 0, replaced = 0;
   for (const l of value.claims) {
     const source = lines[Math.min(...l.refs) - 1].source;
-    const c = { id: claimId(source, name, l.text.trim()), said: date, since: l.since, text: l.text.trim().replace(/\s+/g, " "), source, filed: name, as: filedAs };
+    const c = { id: claimId(source, name, l.text.trim()), confidence, said: date, since: l.since, text: l.text.trim().replace(/\s+/g, " "), source, filed: name, as: filedAs };
     if (notes.some((n) => n.text.includes(`^${c.id}`)) || text.includes(`^${c.id}`)) continue;
     const extra = [...new Set(l.refs)].map((n) => lines[n - 1].source).filter((s) => s !== source).slice(0, 2);
     const block = renderClaim({ ...c, also: extra.join(" ") });
@@ -181,6 +181,7 @@ function apply({ root, map, page, name, kind, date, filedAs, lines, value, other
       const note = inPage ? null : entityNotes(root, map).find((n) => n.text.includes(`^${id}`));
       const old = inPage ?? parseClaims(note?.text ?? "").find((x) => x.id === id);
       if (!old || (c.since ?? c.said) < (old.since ?? old.said)) continue;                  // something true earlier never replaces something true later
+      if (c.confidence && !old.confidence) continue;                                        // nor something doubted something that was not
       const histRel = partRel(pageRel, "History"), hist = path.join(root, histRel), histName = path.posix.basename(histRel, ".md");
       const history = fs.existsSync(hist) ? fs.readFileSync(hist, "utf8") : partPage(name, "History");
       writeAtomic(hist, addBlock(history, renderClaim(old, `[[${path.posix.basename(pageRel, ".md")}#^${c.id}]]`)));
@@ -205,20 +206,11 @@ const question = (root, map, id, title, body) => {
 };
 
 /**
- * One pass. Updates `done` in place (saved by the caller). `limit` caps the model calls of a pass; the rest wait for the next one.
- * Claims a person has moved are taken in first. Returns { looked, updated, created, nothing, skipped, failed, left, moved }.
+ * What these lines teach about one name: { name, kind, date }. Each line is { text, links, source }. Every page the name can mean is asked about.
+ * Returns { failed, pages }; adds to the counts in `out`.
  */
-export async function runRecords({ root, done = {}, today, model, routerUrl, map = currentMap(), open = realOpen, limit = 200, dryRun = false, save = () => {}, pageLines = PAGE_LINES }) {
-  const out = { looked: 0, updated: 0, created: 0, nothing: 0, skipped: 0, failed: 0, left: 0, moved: 0 };
-  if (!dryRun) { out.moved = reconcile(root, { map, done }).moved; if (out.moved) save(done); }
-  const pending = pendingMentions(root, done, { map, today }), rulings = loadRulings(root, map);
-  let pages = entityPages(root, map);
-  const mark = (g) => { if (!dryRun) { for (const k of g.marks) done[k] = today ?? g.date; save(done); } };
-  for (const [i, group] of pending.entries()) {
-    if (out.looked >= limit) { out.left = pending.length - i; break; }
+export async function recordAbout({ root, map, group, lines: all, pages, rulings, model, routerUrl, open = realOpen, dryRun = false, pageLines = PAGE_LINES, out, context = "", confidence }) {
     const named = candidates(pages, group.name);
-    const all = digestLines(root, group, [group.name, ...named.flatMap((p) => [p.name, ...p.aliases])]);
-    if (!all.length) { out.nothing++; mark(group); continue; }
     // lines a person has ruled on go to the page they named, and nowhere else
     const ruled = new Map(), free = [];
     for (const l of all) { const to = ruledTarget(rulings, group.name, l.links); if (to) (ruled.get(to) ?? ruled.set(to, []).get(to)).push(l); else free.push(l); }
@@ -241,7 +233,7 @@ export async function runRecords({ root, done = {}, today, model, routerUrl, map
       const r = await call({
         tool: "submit_record", parameters: RECORD_PARAMS, system: promptFile("entity-record.md"), model, routerUrl, open,
         validate: (p) => validateRecord(p, { max: t.lines.length, current, others }),
-        prompt: `SUBJECT: ${name} (${page?.kind ?? group.kind})\nDAY: ${group.date}\n${t.sure ? "The owner has confirmed that these lines mean this subject.\n" : ""}\nRECORD SO FAR:\n${pageText}\n\nCURRENT CLAIMS:\n${current.map((c) => `${c.id} ${c.said} ${c.text}`).join("\n") || "(none)"}\n`
+        prompt: `SUBJECT: ${name} (${page?.kind ?? group.kind})\nDAY: ${group.date}\n${context}${t.sure ? "The owner has confirmed that these lines mean this subject.\n" : ""}\nRECORD SO FAR:\n${pageText}\n\nCURRENT CLAIMS:\n${current.map((c) => `${c.id} ${c.said} ${c.text}`).join("\n") || "(none)"}\n`
           + (twins.length ? `\nOTHERS ALSO CALLED ${group.name} (a line about one of these is NOT about the subject):\n${twins.map((p) => `- ${p.name}: ${intro(p)}`).join("\n")}\n` : "")
           + (others.length ? `\nALREADY RECORDED ON OTHER PAGES from these lines:\n${others.map((c) => `${c.id} (${c.note}) ${c.text}`).join("\n")}\n` : "")
           + `\nDIGEST LINES:\n${t.lines.map((l, n) => `#${n + 1} ${l.text}`).join("\n")}`,
@@ -250,13 +242,34 @@ export async function runRecords({ root, done = {}, today, model, routerUrl, map
       for (const n of r.value.unsure ?? []) unsure.add(t.lines[n - 1].source);
       if (!r.value.claims.length && !(page && r.value.related?.length)) { out.nothing++; continue; }
       if (dryRun) { out[page ? "updated" : "created"]++; continue; }
-      const a = apply({ root, map, page, name, kind: page?.kind ?? group.kind, date: group.date, filedAs: group.name, lines: t.lines, value: r.value, others });
+      const a = apply({ root, map, page, name, kind: page?.kind ?? group.kind, date: group.date, filedAs: group.name, lines: t.lines, value: r.value, others, confidence });
       if (a.added) { await splitPage({ root, map, pageRel: a.pageRel, name, limit: pageLines, model, routerUrl, open }); out[page ? "updated" : "created"]++; }
       else out.nothing++;
       if (!page) pages = entityPages(root, map);
     }
     if (unsure.size && !dryRun) question(root, map, `entity-${slug(group.name)}-${group.date}`, `Which ${group.name}?`,
       `It was not clear whom these lines of ${group.date} are about: ${[...unsure].join(" ")}\n\nTo record one, add a line to [[Entity-Rulings]]: \`- "${group.name}" in <the transcript links of that line> => [[Page]]\`.`);
+    return { failed, pages };
+}
+
+/**
+ * One pass. Updates `done` in place (saved by the caller). `limit` caps the model calls of a pass; the rest wait for the next one.
+ * Claims a person has moved are taken in first. Returns { looked, updated, created, nothing, skipped, failed, left, moved }.
+ */
+export async function runRecords({ root, done = {}, today, model, routerUrl, map = currentMap(), open = realOpen, limit = 200, dryRun = false, save = () => {}, pageLines = PAGE_LINES }) {
+  const out = { looked: 0, updated: 0, created: 0, nothing: 0, skipped: 0, failed: 0, left: 0, moved: 0 };
+  if (!dryRun) { out.moved = reconcile(root, { map, done }).moved; if (out.moved) save(done); }
+  const pending = pendingMentions(root, done, { map, today }), rulings = loadRulings(root, map);
+  let pages = entityPages(root, map);
+  const mark = (g) => { if (!dryRun) { for (const k of g.marks) done[k] = today ?? g.date; save(done); } };
+  for (const [i, group] of pending.entries()) {
+    if (out.looked >= limit) { out.left = pending.length - i; break; }
+    const named = candidates(pages, group.name);
+    const all = digestLines(root, group, [group.name, ...named.flatMap((p) => [p.name, ...p.aliases])]);
+    if (!all.length) { out.nothing++; mark(group); continue; }
+    const r = await recordAbout({ root, map, group, lines: all, pages, rulings, model, routerUrl, open, dryRun, pageLines, out });
+    pages = r.pages;
+    const failed = r.failed;
     if (!failed) mark(group);
     else break;                                                       // later days must not be applied over a missing earlier one
   }

@@ -12,6 +12,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { listAll } from "./manager/move.mjs";
+import { isConflictName } from "./manager/maintenance.mjs";
 import { renderFrontmatter, writeAtomic } from "./manager/fm.mjs";
 import { parseFrontmatter } from "./vault.mjs";
 import { parseDaily } from "./weekly.mjs";
@@ -30,14 +31,14 @@ export function parseClaims(content) {
   for (const m of content.replace(/\r\n/g, "\n").matchAll(BLOCK)) {
     const lines = m[1].trimEnd().split("\n").map((l) => l.replace(/^>\s?/, "")), head = HEAD.exec(lines[0] ?? "");
     const src = SRC.exec(lines.find((l) => l.startsWith("Source: ")) ?? "");
-    if (head && src) out.push({ id: m[2], said: head[1], since: head[2], text: head[3], source: src[1], filed: src[2], as: src[3] ?? src[2], also: lines.find((l) => l.startsWith("Also: "))?.slice(6), superseded: lines[0].startsWith("SUPERSEDED"), raw: m[0] });
+    if (head && src) out.push({ id: m[2], said: head[1], since: head[2], text: head[3], source: src[1], filed: src[2], as: src[3] ?? src[2], also: lines.find((l) => l.startsWith("Also: "))?.slice(6), confidence: lines.find((l) => l.startsWith("Confidence: "))?.slice(12), superseded: lines[0].startsWith("SUPERSEDED"), raw: m[0] });
   }
   return out;
 }
 
 export function renderClaim(c, supersededBy) {
   return `> ${supersededBy ? `SUPERSEDED by ${supersededBy} · ` : ""}${c.said} · ${c.since ? `true from ${c.since} · ` : ""}${c.text}\n`
-    + `> Source: ${c.source} · filed: ${c.filed}${c.as && c.as !== c.filed ? ` · as: ${c.as}` : ""}\n${c.also ? `> Also: ${c.also}\n` : ""}\n^${c.id}\n`;
+    + `> Source: ${c.source} · filed: ${c.filed}${c.as && c.as !== c.filed ? ` · as: ${c.as}` : ""}\n${c.also ? `> Also: ${c.also}\n` : ""}${c.confidence ? `> Confidence: ${c.confidence}\n` : ""}\n^${c.id}\n`;
 }
 
 const noteName = (rel) => path.posix.basename(rel).replace(/\.md$/i, "");
@@ -46,7 +47,7 @@ const dirsOf = (map) => [map.entities, `${map.knowledge}/Topics`, `${map.knowled
 /** Every note under the entity folders: { rel, name, partOf, text }. A part (History, a topic) names its page in `part_of`. */
 export function entityNotes(root, map = currentMap()) {
   const dirs = dirsOf(map);
-  return listAll(root).files.filter((f) => /\.md$/i.test(f) && dirs.some((d) => f.startsWith(d + "/"))).map((rel) => {
+  return listAll(root).files.filter((f) => /\.md$/i.test(f) && !isConflictName(f) && dirs.some((d) => f.startsWith(d + "/"))).map((rel) => {
     const text = fs.readFileSync(path.join(root, rel), "utf8").replace(/\r\n/g, "\n"), { data } = parseFrontmatter(text);
     return { rel, name: noteName(rel), partOf: data.part_of ? String(data.part_of) : undefined, text };
   });
@@ -98,6 +99,7 @@ function addRuling(root, map, { as, links, to }) {
 
 /** The digest line a claim cites: { rel, line, mentions }, or null. */
 function cited(root, source) {
+  if (/^\[\[[^\]#|]+\/meta#\^p\d+\]\]$/.test(source)) return { rel: "", line: { links: [source] }, mentions: [] };   // a dropped document: its paragraph never changes
   const m = /^\[\[([^\]#|]+)#\^(\d{3,})\]\]$/.exec(source);
   if (!m || m[1].split("/").includes("..")) return null;
   let text; try { text = fs.readFileSync(path.join(root, `${m[1]}.md`), "utf8"); } catch { return null; }
@@ -135,7 +137,7 @@ export function reconcile(root, { map = currentMap(), done = {} } = {}) {
       const mention = src.mentions.filter((m) => [normName(c.as), normName(c.filed)].includes(normName(m.name)));
       addRuling(root, map, { as: c.as, links: [...new Set([...src.line.links, ...mention.flatMap((m) => m.links)])], to: page });
       rulings++;
-      fixed.set(`${src.rel}|${c.filed}`, { rel: src.rel, from: c.filed, to: page, source: c.source });
+      if (src.rel) fixed.set(`${src.rel}|${c.filed}`, { rel: src.rel, from: c.filed, to: page, source: c.source });
     }
     const abs = path.join(root, rel);
     writeAtomic(abs, fs.readFileSync(abs, "utf8").replace(/\r\n/g, "\n").replace(c.raw, c.raw.replace(/ · filed: .*$/m, ` · filed: ${page}${c.as !== page ? ` · as: ${c.as}` : ""}`)));

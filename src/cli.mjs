@@ -123,6 +123,22 @@ if (cmd === "read") {
     if (stateFile) fs.writeFileSync(stateFile, JSON.stringify(done));
     out(r);
   } else { process.stderr.write("usage: cli.mjs entity-records due|run [--limit N]|move\n"); process.exit(64); }
+} else if (cmd === "wiki") {
+  // This instance's inbox, and conflict copies in the wiki. tick: one pass; watch: a pass every WIKI_POLL_SEC (60) until stopped.
+  const W = await import("./wiki-inbox.mjs"), D = await import("./digest.mjs");
+  const [sub] = args, me = process.env.INSTANCE_ID ?? "", stateFile = process.env.WIKI_STATE;
+  if (!["tick", "watch"].includes(sub) || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(me) || !stateFile) { process.stderr.write("usage: INSTANCE_ID=<writer id> WIKI_STATE=<file outside the vault> [WIKI_DEBOUNCE_MIN=10] cli.mjs wiki tick|watch\n"); process.exit(64); }
+  const rr = fs.realpathSync(root), zone = process.env.DIGEST_ZONE ?? "UTC";
+  for (;;) {
+    let state = {}; try { state = JSON.parse(fs.readFileSync(stateFile, "utf8")); } catch { /* none yet */ }
+    const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: zone, hour: "2-digit", hourCycle: "h23" }).format(new Date()).slice(0, 2));
+    const r = await W.tick({ root: rr, me, state, hour, today: D.todayIn(zone), debounceMs: Number(process.env.WIKI_DEBOUNCE_MIN ?? 10) * 60e3, visionModel: process.env.VISION_MODEL || "role/vision", detectorUrl: process.env.HIVE_VISION_DETECTOR_URL, backupDir: path.join(path.dirname(stateFile), "conflict-backups"),
+      model: process.env.DIGEST_MODEL || process.env.MODEL || "role/cheap-worker", routerUrl: process.env.ROUTER_URL ?? "http://prefixrouter:8787" });
+    fs.writeFileSync(stateFile, JSON.stringify(state));
+    if (sub === "tick" || r.taken || r.digested || r.merged || r.failed || r.cleaned) out(r);
+    if (sub === "tick") break;
+    await new Promise((ok) => setTimeout(ok, Number(process.env.WIKI_POLL_SEC ?? 60) * 1000));
+  }
 } else if (cmd === "weekly") {
   // Weekly digests from the daily ones. due: what is pending. run --writer W --date D: print that whole week, write nothing.
   // now: the pass the manager runs after the dailies (oldest and newest pending day per writer); --all: every pending day.
