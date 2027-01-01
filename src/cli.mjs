@@ -3,7 +3,7 @@
 //   VAULT_ROOT=/vault node src/cli.mjs brief  < request.json   (request: {turns, briefings, hint})
 //   VAULT_ROOT=/vault node src/cli.mjs ask "question" [--ask-as "David's wife"] [--detail bullets|medium|high]   cited answer from the vault (perspective only; never limits what is searched)
 //   DIGEST_WRITERS=w1,w2 [DIGEST_ZONE=America/Chicago] node src/cli.mjs digest due|now|full|claim|run|compare   daily digests of THIS host's writers only (run/compare: --writer W --date D [--variant V | --variants a,b] [--out FILE|DIR]; writes nothing into the vault)
-//   VAULT_ROOT=/vault [ENTITY_RECORDS_STATE=/state/entity-records.json] node src/cli.mjs entity-records due|run [--limit N]   records from the digests' ENTITY lines (run WRITES; the designated manager's copy only; DIGEST_ENTITIES=1 makes `digest` write those lines)
+//   VAULT_ROOT=/vault [ENTITY_RECORDS_STATE=/state/entity-records.json] node src/cli.mjs entity-records due|run [--limit N]|move --to NAME c-...   entity pages from the daily digests (run WRITES; the designated manager's copy only; DIGEST_ENTITIES=1 makes `digest` write those lines)
 //   VAULT_ROOT=/vault node src/cli.mjs read '[[Note#^block]]'
 //   VAULT_ROOT=/vault node src/cli.mjs search "words"
 //   VAULT_ROOT=/vault INSTANCE=<writer-id> node src/cli.mjs append  < message.json   (transcript producer; no model)
@@ -89,7 +89,13 @@ if (cmd === "read") {
       if (stateFile) fs.writeFileSync(stateFile, JSON.stringify(ledger));
       process.stderr.write(`${date} (${n}/${of}) ${ok ? "done" : "FAILED"}\n`);
     };
-    const r = await runFull({ root: rr, writers, prefix, ledger, today, model, routerUrl, failLog, onDay, entities: process.env.DIGEST_ENTITIES === "1" });
+    // ENTITY_RECORDS_STATE: also keep the entity pages, day by day, as part of the backfill (the designated manager's copy only).
+    let records = null; const recordsFile = process.env.ENTITY_RECORDS_STATE;
+    if (recordsFile && process.env.DIGEST_ENTITIES === "1") {
+      let done = {}; try { done = JSON.parse(fs.readFileSync(recordsFile, "utf8")); } catch { /* none yet */ }
+      records = { done, save: (d) => fs.writeFileSync(recordsFile, JSON.stringify(d)), ...(process.env.ENTITY_PAGE_LINES ? { pageLines: Number(process.env.ENTITY_PAGE_LINES) } : {}) };
+    }
+    const r = await runFull({ root: rr, writers, prefix, ledger, today, model, routerUrl, failLog, onDay, entities: process.env.DIGEST_ENTITIES === "1", records });
     out({ today, ...r });
     if (r.blocked) { process.stderr.write(r.blocked + "\n"); process.exit(78); }
     if (r.stoppedAt) process.exit(1);
@@ -109,7 +115,14 @@ if (cmd === "read") {
     if (!stateFile) { process.stderr.write("ENTITY_RECORDS_STATE is required: without it the next run would add the same lines again\n"); process.exit(64); }
     const r = await R.runRecords({ root: rr, done, today, model: process.env.DIGEST_MODEL || process.env.MODEL || "role/cheap-worker", routerUrl: process.env.ROUTER_URL ?? "http://prefixrouter:8787", limit: Number(opt("--limit") ?? 200), save: (d) => fs.writeFileSync(stateFile, JSON.stringify(d)) });
     out(r); if (r.failed) process.exit(1);
-  } else { process.stderr.write("usage: cli.mjs entity-records due|run [--limit N]\n"); process.exit(64); }
+  } else if (sub === "move") {
+    // Move claims to another page (the same as cutting and pasting them in Obsidian, then running). --to NAME [--kind People] c-... c-...
+    const C = await import("./claims.mjs"), to = opt("--to"), ids = args.filter((a) => /^c-[0-9a-f]{10}$/.test(a));
+    if (!to || !ids.length) { process.stderr.write("usage: cli.mjs entity-records move --to NAME [--kind People] c-...\n"); process.exit(64); }
+    const r = C.moveClaims(rr, ids, to, { kind: opt("--kind") ?? "People", done });
+    if (stateFile) fs.writeFileSync(stateFile, JSON.stringify(done));
+    out(r);
+  } else { process.stderr.write("usage: cli.mjs entity-records due|run [--limit N]|move\n"); process.exit(64); }
 } else if (cmd === "weekly") {
   // Weekly digests from the daily ones. due: what is pending. run --writer W --date D: print that whole week, write nothing.
   // now: the pass the manager runs after the dailies (oldest and newest pending day per writer); --all: every pending day.
