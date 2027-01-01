@@ -155,3 +155,32 @@ test("detection: a sidecar lists the objects, the text is citable, and an absent
   assert.match(read(`${dir}/meta.md`), /Objects detected: dog x2\. \^p2/);
   assert.equal(has(`${dir}/original.jpg`), true);
 });
+
+test("capture: what arrives after switching on is copied, an outbox is emptied, links are not followed", async () => {
+  const { root, put, read, has } = mk();
+  const box = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "box-")));
+  const cache = path.join(box, "cache"), outbox = path.join(box, "outbox");
+  fs.mkdirSync(cache); fs.mkdirSync(outbox);
+  fs.writeFileSync(path.join(cache, "old.png"), "old");
+  const state = {}, opts = () => ({ state, captureDirs: [cache], outboxDirs: [outbox], now: later(1) });
+  assert.equal((await run(root, opts())).captured, 0);
+  fs.writeFileSync(path.join(cache, "new.png"), "new");
+  fs.writeFileSync(path.join(outbox, "note.md"), "Grace Davis moved.\n");
+  assert.equal((await run(root, opts())).captured, 2);
+  assert.equal((await run(root, opts())).captured, 0);
+  assert.equal(read(`${map.inbox}/b/new.png`), "new");
+  assert.equal(has(`${map.inbox}/b/note.md`), true);
+  assert.equal(fs.existsSync(path.join(cache, "new.png")), true);
+  assert.equal(fs.existsSync(path.join(outbox, "note.md")), false);
+  fs.writeFileSync(path.join(box, "secret.txt"), "secret");
+  try { fs.symlinkSync(path.join(box, "secret.txt"), path.join(outbox, "link.txt")); } catch { return; }   // needs a right Windows may not give
+  assert.equal((await run(root, opts())).captured, 0);
+});
+
+test("detector: nothing is kept there unless asked", async () => {
+  const { detectObjects } = await import("../src/detect.mjs");
+  const urls = [], fetchImpl = async (u) => { urls.push(u); return { ok: true, text: async () => '{"detections":[]}' }; };
+  await detectObjects("http://d", "x", "image/png", { fetchImpl });
+  await detectObjects("http://d", "x", "image/png", { fetchImpl, keep: true });
+  assert.deepEqual(urls, ["http://d/detect?keep=0", "http://d/detect"]);
+});

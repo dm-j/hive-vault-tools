@@ -1,9 +1,10 @@
 // Object detection for dropped images, by the detector service (POST /detect with the image bytes). Several addresses may be given, best first.
+// The service saves every picture sent to /detect, and matches faces, unless asked not to (keep=0): the default here, as the vault already has the original.
 // What it returns is untrusted: labels are cleaned, numbers checked. A label may be the name of a person the service recognised by face.
-export async function detectObjects(urls, bytes, mimeType, { fetchImpl = fetch, timeoutMs = 5 * 60e3 } = {}) {
+export async function detectObjects(urls, bytes, mimeType, { fetchImpl = fetch, timeoutMs = 5 * 60e3, keep = false } = {}) {
   for (const url of String(urls ?? "").split(/[\s,]+/).filter(Boolean)) {
     try {
-      const res = await fetchImpl(`${url.replace(/\/+$/, "")}/detect`, { method: "POST", headers: { "content-type": mimeType }, body: bytes, signal: AbortSignal.timeout(timeoutMs) });
+      const res = await fetchImpl(`${url.replace(/\/+$/, "")}/detect${keep ? "" : "?keep=0"}`, { method: "POST", headers: { "content-type": mimeType }, body: bytes, signal: AbortSignal.timeout(timeoutMs) });
       if (!res.ok) continue;
       const text = await res.text();
       if (text.length > 256 * 1024) continue;

@@ -15,6 +15,7 @@ import { splitDoc, patchMeta, writeAtomic, renderFrontmatter } from "./manager/f
 import { entityPages, validateMentions, mergeMentions, MENTION_PROMPT } from "./mentions.mjs";
 import { loadRulings } from "./claims.mjs";
 import { recordAbout, call, PAGE_LINES } from "./entity-records.mjs";
+import { capture } from "./capture.mjs";
 import { detectObjects, summary } from "./detect.mjs";
 import { findConflicts, resolveConflicts } from "./conflicts.mjs";
 
@@ -160,14 +161,15 @@ async function digestOriginal({ root, map, original, model, routerUrl, open, pag
  * One pass. `state` is this instance's own (kept outside the vault): when each conflict was first seen, retries, the last cleanup.
  * `hour` and `today` are local. Returns { taken, digested, merged, failed, cleaned, errors }.
  */
-export async function tick({ root, me, state = {}, now = new Date(), hour, today, debounceMs, model, visionModel = "role/vision", detectorUrl, detect = detectObjects, routerUrl, map = currentMap(), open = realOpen, backupDir, pageLines = PAGE_LINES }) {
-  const out = { taken: 0, digested: 0, merged: 0, failed: 0, cleaned: false, errors: [] };
+export async function tick({ root, me, state = {}, now = new Date(), hour, today, debounceMs, model, visionModel = "role/vision", detectorUrl, detectorKeep = false, detect = detectObjects, captureDirs, outboxDirs, routerUrl, map = currentMap(), open = realOpen, backupDir, pageLines = PAGE_LINES }) {
+  const out = { captured: 0, taken: 0, digested: 0, merged: 0, failed: 0, cleaned: false, errors: [] };
+  out.captured = capture(root, me, { captureDirs, outboxDirs, state, now, map });
   out.taken = takeInbox(root, me, { map, now, debounceMs, failed: out.errors });
 
   for (const original of pendingOriginals(root, me, map)) {
     if ((state.retry?.[original.rel] ?? 0) > +now) continue;
     announce(root, me, map);
-    let r = original.data.compile_status === "needs-extraction" ? await readImage({ root, original, model: visionModel, routerUrl, open, detectorUrl, detect }) : { ok: true };
+    let r = original.data.compile_status === "needs-extraction" ? await readImage({ root, original, model: visionModel, routerUrl, open, detectorUrl, detect: (u, b, m) => detect(u, b, m, { keep: detectorKeep }) }) : { ok: true };
     if (r.ok) {
       const { data, body } = splitDoc(fs.readFileSync(path.join(root, original.rel), "utf8"));
       r = await digestOriginal({ root, map, original: { rel: original.rel, data, body }, model, routerUrl, open, pageLines });

@@ -132,10 +132,11 @@ if (cmd === "read") {
   for (;;) {
     let state = {}; try { state = JSON.parse(fs.readFileSync(stateFile, "utf8")); } catch { /* none yet */ }
     const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: zone, hour: "2-digit", hourCycle: "h23" }).format(new Date()).slice(0, 2));
-    const r = await W.tick({ root: rr, me, state, hour, today: D.todayIn(zone), debounceMs: Number(process.env.WIKI_DEBOUNCE_MIN ?? 10) * 60e3, visionModel: process.env.VISION_MODEL || "role/vision", detectorUrl: process.env.HIVE_VISION_DETECTOR_URL, backupDir: path.join(path.dirname(stateFile), "conflict-backups"),
+    const r = await W.tick({ root: rr, me, state, hour, today: D.todayIn(zone), debounceMs: Number(process.env.WIKI_DEBOUNCE_MIN ?? 10) * 60e3, visionModel: process.env.VISION_MODEL || "role/vision", detectorUrl: process.env.HIVE_VISION_DETECTOR_URL, detectorKeep: process.env.HIVE_VISION_DETECTOR_KEEP === "1",
+      captureDirs: (process.env.WIKI_CAPTURE_DIRS ?? "").split(",").filter(Boolean), outboxDirs: (process.env.WIKI_OUTBOX_DIRS ?? "").split(",").filter(Boolean), backupDir: path.join(path.dirname(stateFile), "conflict-backups"),
       model: process.env.DIGEST_MODEL || process.env.MODEL || "role/cheap-worker", routerUrl: process.env.ROUTER_URL ?? "http://prefixrouter:8787" });
     fs.writeFileSync(stateFile, JSON.stringify(state));
-    if (sub === "tick" || r.taken || r.digested || r.merged || r.failed || r.cleaned) out(r);
+    if (sub === "tick" || r.captured || r.taken || r.digested || r.merged || r.failed || r.cleaned) out(r);
     if (sub === "tick") break;
     await new Promise((ok) => setTimeout(ok, Number(process.env.WIKI_POLL_SEC ?? 60) * 1000));
   }
