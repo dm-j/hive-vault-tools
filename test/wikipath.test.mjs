@@ -59,3 +59,10 @@ test("the vault reads a note through any form of its path", async () => {
     assert.match(r.text, /09:40/);
   }
 });
+
+test("Heading^block without the second # reads the block", () => {
+  for (const p of ["Notes/A#Plans^q1", "[[Notes/A#Plans ^q1]]", "Notes/A#Plans#^q1"]) {
+    const r = n(p);
+    assert.equal(r.block, "q1", p); assert.equal(r.heading, null, p); assert.equal(r.canonical, "[[Notes/A#^q1]]", p);
+  }
+});
