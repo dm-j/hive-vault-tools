@@ -117,7 +117,8 @@ export function sweepInbox(vaultRoot) {
       const p = path.join(dir, f);
       if (f.startsWith(".") || /\.(tmp|part)$/i.test(f) || f.includes("~syncthing~") || isConflictName(f)) continue;
       const st = fs.lstatSync(p);
-      if (st.isDirectory()) { if (depth < 8) walk(p, depth + 1); }
+      // a folder an instance marked as its own is digested by that instance (wiki-inbox.mjs), not here
+      if (st.isDirectory()) { if (depth < 8 && !fs.existsSync(path.join(p, ".instance"))) walk(p, depth + 1); }
       else if (st.isFile() && isStable(p)) out.push(p);
     }
   };

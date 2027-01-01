@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { ENTITY_KINDS, kindDir, normName } from "./entities.mjs";
 import { listAll } from "./manager/move.mjs";
+import { isConflictName } from "./manager/maintenance.mjs";
 import { parseFrontmatter } from "./vault.mjs";
 import { currentMap } from "./vault-map.mjs";
 
@@ -14,8 +15,9 @@ export const cleanMention = (s) => String(s ?? "").normalize("NFC").replace(/[\[
 /** Every page under the entity, topic and project folders: { name, rel, kind, aliases, generated }. */
 export function entityPages(root, map = currentMap()) {
   const dirs = [map.entities, `${map.knowledge}/Topics`, `${map.knowledge}/Projects`];
-  return listAll(root).files.filter((f) => /\.md$/i.test(f) && dirs.some((d) => f.startsWith(d + "/"))).map((rel) => {
+  return listAll(root).files.filter((f) => /\.md$/i.test(f) && !isConflictName(f) && dirs.some((d) => f.startsWith(d + "/"))).flatMap((rel) => {
     const { data } = parseFrontmatter(fs.readFileSync(path.join(root, rel), "utf8"));
+    if (data.part_of) return [];                                     // History and topic files belong to their page
     return { rel, name: path.posix.basename(rel).replace(/\.md$/i, ""), kind: ENTITY_KINDS.find((k) => rel.startsWith(kindDir(map, k) + "/")) ?? data.entity_kind,
       aliases: [].concat(data.aliases ?? []).map(String), generated: String(data.generated) === "true" };
   });

@@ -203,7 +203,7 @@ export async function main(env = process.env) {
     if (last === today || Date.now() < erRetry || !(await routerUp(routerUrl))) return;
     const R = await import("../entity-records.mjs"), { commitAll } = await import("./git.mjs");
     let done = {}; try { done = JSON.parse(fs.readFileSync(erDone, "utf8")); } catch { /* none yet */ }
-    const r = await R.runRecords({ root: fs.realpathSync(vaultRoot), done, today, model: env.MANAGER_DIGEST_MODEL || model, routerUrl, save: (d) => fs.writeFileSync(erDone, JSON.stringify(d)) });
+    const r = await R.runRecords({ root: fs.realpathSync(vaultRoot), done, today, model: env.MANAGER_DIGEST_MODEL || model, routerUrl, save: (d) => fs.writeFileSync(erDone, JSON.stringify(d)), ...(env.MANAGER_ENTITY_PAGE_LINES ? { pageLines: Number(env.MANAGER_ENTITY_PAGE_LINES) } : {}) });
     const c = commitAll(vaultRoot, gitDir, `entity records: ${r.created} new, ${r.updated} updated`);
     log({ entityRecords: "done", ...r, commit: c });
     if (r.failed) erRetry = Date.now() + 30 * 60e3;

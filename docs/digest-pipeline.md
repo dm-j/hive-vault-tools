@@ -259,10 +259,27 @@ sentences are added. By hand: `cli.mjs quarterly due|run --quarter YYYY-Qn|now [
 section per quarter with id `^q1` ... `^q4`, citing the quarterly file's month sections. At most 5 sentences and 150 words a quarter. A quarter is written once it is
 over and both levels below have nothing left to write for it (in practice 1 January, April, July and October).
 
-## Entity lines and records (operator, 2026-12-29; built, not released)
+## Entity pages (operator, 2027-01-01; on branch `entity-folders`, not released; replaces the 12-29 records)
 
-* **Digest** (`MANAGER_DIGEST_ENTITIES=1`; `DIGEST_ENTITIES=1` by hand): a daily digest ends with `- ENTITY: [[Name]] (Kind) <citations> ^NNN` lines, one per thing named that day. Code writes the link and spells the name as its page does. Weekly and higher digests skip these lines.
-* **Records** (`MANAGER_ENTITY_RECORDS=1`, `..._WHEN_PAUSED=1`, `..._HOUR`, default 5; designated manager only): reads the entity lines of every writer's daily digests and appends dated, cited lines to the entity's page, only for lasting information. A passing mention adds nothing and makes no page. Pages a person edits are only appended to; generated (fact) pages are left alone. State: `<git dir>/entity-records.json`.
-* This replaces, for digests, the blind-link creation rule of section 4 (three mentions, else one at random).
-* **Regenerating** the existing dailies: stop the manager, move the digest folders (daily to yearly) aside, run `digest full` with `DIGEST_ENTITIES=1` and a fresh ledger. Weekly and higher digests must be rebuilt too, because they cite daily lines.
+* **Digest** (`DIGEST_ENTITIES=1` / `MANAGER_DIGEST_ENTITIES=1`): a daily digest **starts** with `- ENTITY: [[Name]] (Kind) <citations> ^NNN` lines. Higher levels skip them.
+* **Pages** (`src/entity-records.mjs`, `src/claims.mjs`): `<entities>/<kind>/<Name>/<Name>.md`. A claim is a quote block (date said, `true from` date if different, the claim), a `Source:` line citing a **daily digest line**, and a vault-unique id `^c-...`. A passing mention makes no page. An existing flat page is used where it is.
+* **Replaced claims** move to `<Name> - History.md`, marked `SUPERSEDED by [[<Name>#^c-...]]`. Only a clear change replaces; code refuses a replacement that is true from an earlier date than what it replaces.
+* **Long pages** (over 200 lines; `ENTITY_PAGE_LINES`): topics move to `<Name> - <Topic>.md`, listed under `## More`. Code rewrites the block links.
+* **Unpicking a mix-up:** cut the claim block from one page and paste it into another (any editor), or `cli.mjs entity-records move --to "David (Chen)" c-...`. The next pass writes a ruling to `Registry/Entity-Rulings.md` (the name, the transcript blocks, the page), rewrites links, and corrects the digest's ENTITY line. Rulings point at transcript blocks, so they hold after digests are regenerated.
+* **Two of one name:** pages titled `David` and `David (Chen)`, or sharing an alias, are each asked about; unsure lines become a question in `Registry/Questions`. **While only one page exists, a second person of that name cannot be told apart reliably**: make their page first if you know of one.
+* **Order:** `digest full` with `DIGEST_ENTITIES=1` and `ENTITY_RECORDS_STATE` runs, for each day: daily, weekly and higher, then entity pages. Nightly, the designated manager runs the pages once a day (`MANAGER_ENTITY_RECORDS=1`).
+* **Regenerating:** stop the manager, move the digest folders aside, use a fresh digest ledger and a fresh records state. For a trial, point the `entities` role at an empty folder so hand-written pages are not mixed in.
+
+## Instance inboxes and conflict merging (operator, 2027-01-01; on branch `inbox-wiki`, not released)
+
+Run per instance: `INSTANCE_ID=<writer id> WIKI_STATE=<file outside the vault> cli.mjs wiki watch` (`WIKI_DEBOUNCE_MIN`, default 10).
+
+* **Own inbox, maildir style:** `<inbox>/<instance>/` quiet for the debounce, then `working/`, then `originals` (unchanged, paragraph ids), then claims on the entity pages citing those paragraphs. A failure leaves the original `pending`, tried again after 30 minutes.
+* **Object detection** (`HIVE_VISION_DETECTOR_URL`): `objects.md` beside the image lists labels, confidence and boxes, and a citable `Objects detected:` paragraph goes in the sidecar. A name there is a face match. If no detector answers, the image waits and is retried.
+* **Images** (up to 5 MB for the description) are described by `VISION_MODEL` (default `role/vision`), which sends them to that provider; the description is what gets cited. A dropped text's `confidence` and `source` frontmatter reach the digest; a claim less than certain is marked, and never replaces one that is not.
+* **Automatic capture** (`WIKI_CAPTURE_DIRS`, comma-separated: a Hermes tenant's `data/cache/images` and `data/cache/documents`): each new file is copied into the inbox; what was there at switch-on is left. `WIKI_OUTBOX_DIRS`: files the agent's tools leave are moved in. No links are followed.
+* **The detector saves nothing** unless `HIVE_VISION_DETECTOR_KEEP=1`, which also turns face names on.
+* **Folders:** an instance marks its folder with `.instance`; the manager's ingest leaves marked folders alone. Between 03:00 and 06:00 an instance removes its own folder if nothing is waiting.
+* **Conflict copies** (entity pages and rulings): the n-th marked folder by name waits n debounces, then merges by code; the same inputs give the same bytes. Added claims are kept, superseded wins, a claim found in two places stays in one, identical wording on a page is joined, free text that differs is kept under `## Conflicting text (check)`. Both versions are copied to `conflict-backups/` beside the state file.
+* **Not built:** a model pass over near-duplicate claims or clashing text; PDF and other non-image originals (they wait as `needs-extraction`); merging conflicts in digests; Ansible service.
 

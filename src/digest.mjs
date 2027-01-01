@@ -259,11 +259,12 @@ export function renderDigest(sections, blocks, meta, { seqStart = 1, mentions = 
     `generated: ${meta.generated}`, `input: ${meta.input}`, `blocks: ${blocks.length}`, `blocks_hash: ${blocksHash(blocks, blocks.length)}`, `noise_blocks: ${meta.noise ?? 0}`, "sources:", ...[...new Set(blocks.map((b) => b.file))].map((f) => `  - "[[${f}]]"`), "---", ""];
   const body = [`# Digest ${meta.date} ${meta.writer}`, ""];
   let seq = seqStart - 1;                                          // every item gets a block id (^001, ^002, ...: the original digester form) so a digest line can itself be cited
+  for (const m of mentions) body.push(`- ENTITY: ${mentionText(m)} ${m.refs.map((n) => link(byN.get(n))).join(" ")} ^${String(++seq).padStart(3, "0")}`);   // whom the day names, at the start
+  if (mentions.length) body.push("");
   for (const s of sections) {
     const label = labelOf(s.title);
     for (const it of s.items) body.push(`- ${label}: ${it.text.trim().replace(/\s+/g, " ")} ${[...new Set(it.refs)].sort((a, b) => a - b).map((n) => link(byN.get(n))).join(" ")} ^${String(++seq).padStart(3, "0")}`);
   }
-  for (const m of mentions) body.push(`- ENTITY: ${mentionText(m)} ${m.refs.map((n) => link(byN.get(n))).join(" ")} ^${String(++seq).padStart(3, "0")}`);
   body.push("");
   if (!sections.length) body.push("Nothing worth keeping.", "");
   return { markdown: fm.join("\n") + "\n" + body.join("\n"), stats: { noise: meta.noise ?? 0, sections: sections.length, items: sections.reduce((n, s) => n + s.items.length, 0), blocks: blocks.length, blocksCited: cited.size, words: body.join(" ").split(/\s+/).length } };
