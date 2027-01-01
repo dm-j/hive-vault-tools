@@ -49,7 +49,11 @@ export function normalizeWikiPath(raw) {
       if (last.startsWith("^")) {                                  // Heading#^block: the block id is what is read; ids are unique in a note
         block = last.slice(1).trim();
         if (!/^[A-Za-z0-9-]+$/.test(block)) return fail("a block id is letters, digits and hyphens");
-      } else heading = last.normalize("NFC") || null;
+      } else {
+        const both = /^(.*?)\s*\^([A-Za-z0-9-]+)$/.exec(last);      // Heading^block, the second "#" left out
+        if (both) block = both[2];
+        else heading = last.normalize("NFC") || null;
+      }
     }
   }
   const tail = block ? `#^${block}` : heading ? `#${heading}` : lines ? (lines.end === lines.start ? `#L${lines.start}` : `#L${lines.start}-L${lines.end}`) : "";
