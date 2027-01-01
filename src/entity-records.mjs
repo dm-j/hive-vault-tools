@@ -175,8 +175,7 @@ function apply({ root, map, page, name, kind, date, filedAs, lines, value, other
     const c = { id: claimId(source, name, l.text.trim()), said: date, since: l.since, text: l.text.trim().replace(/\s+/g, " "), source, filed: name, as: filedAs };
     if (notes.some((n) => n.text.includes(`^${c.id}`)) || text.includes(`^${c.id}`)) continue;
     const extra = [...new Set(l.refs)].map((n) => lines[n - 1].source).filter((s) => s !== source).slice(0, 2);
-    let block = renderClaim(c);
-    if (extra.length) block = block.replace(/^(> Source: .*)$/m, `$1\n> Also: ${extra.join(" ")}`);
+    const block = renderClaim({ ...c, also: extra.join(" ") });
     for (const id of l.replaces ?? []) {
       const inPage = parseClaims(text).find((x) => x.id === id);
       const note = inPage ? null : entityNotes(root, map).find((n) => n.text.includes(`^${id}`));
